@@ -24,22 +24,46 @@ final class PetChat {
 
     static let title = "frog"
 
-    /// The model the frog's conversation starts on: the one fixed in Settings, else the one
-    /// picked last, else frog's own default (nil), which tries a local model first. Never
-    /// Apple Intelligence just because nothing has been picked, as a new window would: this
-    /// conversation is meant to go on for months, and the on-device model's context is a few
-    /// thousand tokens.
+    /// Settings › Models › The frog uses: a model just for the frog's conversation. Empty or
+    /// unset follows `startingModel`'s usual rule.
+    static let modelKey = "petModel"
+
+    /// The model chosen for the frog in Settings, if one is.
+    static func chosenModel(_ d: UserDefaults = .standard) -> String? {
+        d.string(forKey: modelKey).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// The model the frog's conversation starts on: the one chosen for the frog, else the one
+    /// fixed for new conversations, else the one picked last, else frog's own default (nil),
+    /// which tries a local model first. Never Apple Intelligence just because nothing has been
+    /// picked, as a new window would: this conversation is meant to go on for months, and the
+    /// on-device model's context is a few thousand tokens.
     static func startingModel(_ d: UserDefaults = .standard) -> String? {
-        Workspace.startingModel(d, apple: false)
+        chosenModel(d) ?? Workspace.startingModel(d, apple: false)
     }
 
     static func engine(_ resume: String?) -> Conversation {
         if let resume {
-            return Conversation(folder: Frog.chatFolder,
-                                arguments: SessionBroker.resumeArguments(resume, chat: true), model: nil)
+            // A resumed conversation keeps the model it has, but a model or mode stored for it
+            // while it was stopped (the frog's model changed in Settings, `SetSessionModel`)
+            // applies now, once, as a window's resume does.
+            let stored = Library.shared.takeStored(resume)
+            let c = Conversation(folder: Frog.chatFolder,
+                                 arguments: SessionBroker.resumeArguments(resume, chat: true), model: stored.model)
+            SessionBroker.apply(stored, to: c)
+            return c
         }
         let launch = Workspace.launch([], chat: true, model: startingModel())
         return Conversation(folder: Frog.chatFolder, arguments: launch.arguments, model: launch.model)
+    }
+
+    /// The frog's model changed in Settings: its conversation moves to it, as `SetSessionModel`
+    /// moves a session. Live (here or in a window), now; stopped, at its next start. Going back
+    /// to "same as new conversations" leaves it on the model it has.
+    func modelChanged(_ d: UserDefaults = .standard) {
+        guard let model = Self.chosenModel(d), let id = session else { return }
+        let open = [conversation, Library.shared.conversation(id)].compactMap { $0 }.first { $0.isLive }
+        if let open { open.setModel(model) } else { Library.shared.setStoredModel(id, model) }
     }
 
     /// The pet's session id, once it has one.
@@ -95,15 +119,26 @@ final class PetChat {
     ///   stopped): draw that one, so the chat beside the frog is never a stale copy.
     func seen(_ c: Conversation) {
         guard let id = c.sessionID else { return }
+        defer { keepTitle(c) }
         if c === conversation {
             guard session != id, !c.turns.isEmpty else { return }
             Library.shared.setPet(id)
             register(c, as: id)
-            if c.title == nil { c.rename(Self.title) }
             Library.shared.refresh()
         } else if id == session, c.isLive, conversation?.isLive != true {
             conversation = c
         }
+    }
+
+    /// The pet's conversation is always called "frog". The model can rename any session (its
+    /// rename tool), and the titler names untitled ones after a turn; whatever lands, put the
+    /// name back. Also mends a title that was changed before this rule existed, the first time
+    /// the session is live. `rename` writes it to the log, so the sidebar follows.
+    func keepTitle(_ c: Conversation) {
+        // The saved pet id, not `owns`: a fresh chat has no turn yet and may never get one, and
+        // naming it would leave a titled row in the sidebar for nothing.
+        guard let id = c.sessionID, Library.shared.isProtected(id), c.title != Self.title else { return }
+        c.rename(Self.title)
     }
 
     private func register(_ c: Conversation, as id: String) {

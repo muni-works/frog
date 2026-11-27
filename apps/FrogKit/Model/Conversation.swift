@@ -42,6 +42,12 @@ protocol ConversationEffects: AnyObject {
     func live(_ c: Conversation, running: Bool, waiting: Bool)
     /// The model asked for the person's attention (its `Notify` tool), live.
     func notified(_ c: Conversation, _ note: NotifyNote)
+    /// The engine named the session (the model's own rename, the titler, a rename elsewhere).
+    func titled(_ c: Conversation)
+}
+
+extension ConversationEffects {
+    func titled(_ c: Conversation) {}
 }
 
 /// A `Notify` the model asked for: a banner, a bounce, a push — whatever this platform does.
@@ -1280,6 +1286,7 @@ final class Conversation {
             title = t
             onSessionChange?()
             sessionChanged?()
+            if !replaying { Conversation.effects?.titled(self) }
         case .prs(let list):
             prs = list
         case .folderChanged(let cwd):

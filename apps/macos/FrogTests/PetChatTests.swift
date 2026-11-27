@@ -7,7 +7,7 @@ import XCTest
 final class PetChatTests: XCTestCase {
     /// `Library.shared` persists to the host app's defaults (shared with every dev build), so
     /// put back a real pet session and real pins.
-    private static let keys = ["petSession", "pinnedSessions", "archivedSessions"]
+    private static let keys = ["petSession", "pinnedSessions", "archivedSessions", "sessionModels"]
     private var saved: [String: Any] = [:]
     private var made: [Conversation] = []
 
@@ -19,6 +19,10 @@ final class PetChatTests: XCTestCase {
 
     override func tearDown() {
         for c in made { c.stop(reason: "test") }
+        made = []
+        boxes = []
+        // A live "s" while it was the pet's reached the app's own pet chat (`MacEffects.live`).
+        Pet.shared.chat.release()
         _ = SessionBroker.shared.adopt("s")
         Library.shared.setArchived("s", false)
         if Library.shared.pinned.contains("s") {
@@ -131,6 +135,39 @@ final class PetChatTests: XCTestCase {
         Library.shared.setArchived("other-pet-test", false)
     }
 
+    func testItsNameStaysFrog() async throws {
+        let saved = Conversation.effects
+        Conversation.effects = MacEffects.shared
+        defer { Conversation.effects = saved }
+        var unused: [String?] = []
+        let (chat, link) = chat(resumes: &unused)
+        chat.send("bonjour")
+        try link()?.event(#""event":"idle""#)
+        try link()?.event(#""event":"turn_started","turn":1,"input":"bonjour""#)
+        let c = try XCTUnwrap(chat.conversation)
+        chat.seen(c)
+        XCTAssertEqual(c.title, PetChat.title)
+
+        // The model's rename tool (or the titler) names it: the name goes back, in the engine
+        // too, so the log and the sidebar keep it.
+        try link()?.event(#""event":"titled","title":"bonjour greeting""#)
+        XCTAssertEqual(c.title, PetChat.title)
+        XCTAssertEqual(link()?.sent.last?["op"] as? String, "set_title")
+        XCTAssertEqual(link()?.sent.last?["title"] as? String, PetChat.title)
+
+        // A rename from the sidebar or the phone is refused.
+        let before = link()?.sent.count
+        await Library.shared.rename("s", to: "something else")
+        XCTAssertEqual(c.title, PetChat.title)
+        XCTAssertEqual(link()?.sent.count, before)
+
+        // Any other session's title is left alone.
+        let other = Conversation(folder: URL(fileURLWithPath: "/tmp/pet"), link: QueueLink(), replay: false, session: "o")
+        made.append(other)
+        chat.keepTitle(other)
+        XCTAssertNil(other.title)
+    }
+
     func testItsOwnRepliesNeverBecomePads() {
         Library.shared.setPet("s")
         let pet = Pet()
@@ -152,5 +189,49 @@ final class PetChatTests: XCTestCase {
         XCTAssertEqual(PetChat.startingModel(d), "ollama/qwen3:8b", "what you picked last")
         d.set("anthropic/claude-sonnet-5", forKey: "defaultModel")
         XCTAssertEqual(PetChat.startingModel(d), "anthropic/claude-sonnet-5", "what Settings fixes wins")
+    }
+
+    func testAModelChosenForTheFrogWins() throws {
+        let name = "pet-model-\(UUID().uuidString)"
+        let d = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { d.removePersistentDomain(forName: name) }
+        d.set("anthropic/claude-sonnet-5", forKey: "defaultModel")
+        d.set("", forKey: PetChat.modelKey)
+        XCTAssertEqual(PetChat.startingModel(d), "anthropic/claude-sonnet-5", "empty is the usual rule")
+        d.set("ollama/qwen3:8b", forKey: PetChat.modelKey)
+        XCTAssertEqual(PetChat.startingModel(d), "ollama/qwen3:8b", "the frog's own choice wins")
+    }
+
+    func testChangingTheFrogsModelMovesItsConversation() throws {
+        let name = "pet-model-\(UUID().uuidString)"
+        let d = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer {
+            d.removePersistentDomain(forName: name)
+            _ = Library.shared.takeStored("s")
+        }
+        var unused: [String?] = []
+        let (chat, link) = chat(resumes: &unused)
+        d.set("ollama/qwen3:8b", forKey: PetChat.modelKey)
+        chat.modelChanged(d)
+        XCTAssertNil(Library.shared.storedModel("s"), "no session yet: the first one starts on it")
+
+        // Stopped: stored for its next start.
+        Library.shared.setPet("s")
+        chat.modelChanged(d)
+        XCTAssertEqual(Library.shared.storedModel("s"), "ollama/qwen3:8b")
+        _ = Library.shared.takeStored("s")
+
+        // Live: moves now.
+        chat.send("hi")
+        try link()?.event(#""event":"idle""#)
+        chat.modelChanged(d)
+        XCTAssertEqual(link()?.sent.last?["op"] as? String, "set_model")
+        XCTAssertNil(Library.shared.storedModel("s"))
+
+        // Back to "same as new conversations": it keeps the model it has.
+        d.set("", forKey: PetChat.modelKey)
+        let before = link()?.sent.count
+        chat.modelChanged(d)
+        XCTAssertEqual(link()?.sent.count, before)
     }
 }

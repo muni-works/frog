@@ -501,7 +501,8 @@ final class Library {
     /// directly.
     func rename(_ id: String, to title: String) async {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
+        // The pet's conversation keeps its name (`PetChat.keepTitle`).
+        guard !title.isEmpty, !isProtected(id) else { return }
         if let c = conversations[id]?.value {
             c.rename(title)
         } else {

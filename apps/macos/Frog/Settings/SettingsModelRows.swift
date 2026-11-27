@@ -37,6 +37,28 @@ struct DefaultModelRow: View {
     }
 }
 
+/// The frog's own conversation uses: what new conversations use, or one model just for it.
+struct PetModelRow: View {
+    let row: SettingsCatalog.Row
+    @AppStorage(PetChat.modelKey) private var petModel = ""
+    @State private var models: [ModelEntry] = []
+
+    private var ready: [ModelIdentity] { models.map(ModelIdentity.init).filter(\.state.isReady) }
+
+    var body: some View {
+        SettingsRow(row) {
+            FrogPillMenu(title: petModel.isEmpty ? "Same as new conversations" : ModelIdentity.of(petModel, in: models).name,
+                         help: "The model the frog's conversation uses") {
+                Button("Same as new conversations") { petModel = "" }
+                Divider()
+                ForEach(ready, id: \.spec) { m in Button(m.name) { petModel = m.spec } }
+            }
+        }
+        .onChange(of: petModel) { Pet.shared.chat.modelChanged() }
+        .task { guard SettingsBindings.loads else { return }; models = await Models.load() }
+    }
+}
+
 /// Your machines, This Mac included, each a row that opens its page.
 struct MachinesRows: View {
     @State private var devices = SettingsBindings.devices
