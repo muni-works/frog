@@ -94,6 +94,10 @@ final class MacEffects: ConversationEffects {
         // its `Notify` tool (`notified`, below); the Dock badge only says "there's something
         // new in here" for someone who switched away mid-turn.
         Notifier.shared.turnFinishedAway()
+        Pet.shared.turnEnded(
+            title: c.title ?? c.folder.lastPathComponent,
+            session: c.sessionID, row: c.cloudSession ?? c.sessionID,
+            end: turn.end)
         if c.title == nil, case .complete? = turn.end { nameSession(c, from: turn) }
     }
 
@@ -105,6 +109,9 @@ final class MacEffects: ConversationEffects {
             urgency: note.urgency,
             project: project)
         RemotePush.shared.notify(note, session: c.cloudSession ?? c.sessionID, project: project)
+        Pet.shared.noted(
+            title: note.title ?? c.title ?? project ?? "frog", body: note.body, urgency: note.urgency,
+            session: c.sessionID, row: c.cloudSession ?? c.sessionID)
     }
 
     func asked(_ c: Conversation, _ request: PermissionRequest) {
@@ -115,16 +122,22 @@ final class MacEffects: ConversationEffects {
         ) { [weak c] d in
             c?.answer(d)
         }
+        Pet.shared.asked(
+            project: c.folder.lastPathComponent, request: request.name, id: request.id,
+            session: session, row: row)
     }
 
     func answered(_ c: Conversation, permission id: String) {
         Notifier.shared.resolved(id)
+        Pet.shared.answered(id)
     }
 
     func live(_ c: Conversation, running: Bool, waiting: Bool) {
         // A cloud session's events carry its engine's own id; its row is the gateway's.
         guard let id = c.cloudSession ?? c.sessionID else { return }
         Library.shared.report(id, conversation: c, running: running, waiting: waiting)
+        Pet.shared.live(id, running: running)
+        Pet.shared.chat.seen(c)
     }
 
     /// Name the session with the on-device model after its first completed turn.

@@ -64,6 +64,9 @@ final class Library {
     }
     /// The chief of staff: one session, as a tile above the pins. It keeps its pin.
     private(set) var chief: String?
+    /// The frog pet's own conversation (`PetChat`): one session that lasts. It keeps its pin
+    /// and is never archived or deleted (`isProtected`).
+    private(set) var pet: String?
     /// Sessions started by another session (`StartSession`): child id → parent id.
     private(set) var parents: [String: String]
     /// Sessions the app started that no person types in and that have no parent row (a Race
@@ -107,6 +110,7 @@ final class Library {
         pinned = Set(UserDefaults.standard.stringArray(forKey: "pinnedSessions") ?? [])
         archived = Set(UserDefaults.standard.stringArray(forKey: "archivedSessions") ?? [])
         chief = UserDefaults.standard.string(forKey: "chiefSession")
+        pet = UserDefaults.standard.string(forKey: "petSession")
         parents = UserDefaults.standard.dictionary(forKey: "sessionParents") as? [String: String] ?? [:]
         appChildren = Set(UserDefaults.standard.stringArray(forKey: "appChildSessions") ?? [])
         _ = SessionDirectoryWatcher.shared
@@ -210,10 +214,38 @@ final class Library {
         // The chief keeps its pin (the folded strip and the phone show it as one); Remove
         // Chief first to unpin it. Flag off, it's a pin like any other.
         if FeatureFlags.chief, id == chief { return }
+        if isProtected(id) { return }
         if pinned.remove(id) == nil { pinned.insert(id) }
         UserDefaults.standard.set(Array(pinned), forKey: "pinnedSessions")
         onOrderInvalidated?()
     }
+
+    // MARK: The pet's conversation
+
+    /// The pet's session can't be archived, deleted or unpinned: it's the frog itself, and the
+    /// pet would only start another. Flag off, it's a session like any other.
+    func isProtected(_ id: String) -> Bool { FeatureFlags.pet && id == pet }
+
+    /// Session `id` is the pet's conversation from now on: pinned, so it's always in the
+    /// sidebar, and out of the archive.
+    func setPet(_ id: String) {
+        guard pet != id else { return }
+        pet = id
+        UserDefaults.standard.set(id, forKey: "petSession")
+        archived.remove(id)
+        pinned.insert(id)
+        UserDefaults.standard.set(Array(pinned), forKey: "pinnedSessions")
+        UserDefaults.standard.set(Array(archived), forKey: "archivedSessions")
+        onOrderInvalidated?()
+    }
+
+    #if DEBUG
+    /// Tests: forget the pet's session.
+    func clearPetForTesting() {
+        pet = nil
+        UserDefaults.standard.removeObject(forKey: "petSession")
+    }
+    #endif
 
     // MARK: Chief
 
@@ -241,6 +273,9 @@ final class Library {
     }
 
     func setArchived(_ id: String, _ on: Bool) {
+        // The pet's conversation stays, whoever asks: the sidebar, the phone, the model's own
+        // ArchiveSession, or a delete (which archives first).
+        if on, isProtected(id) { return }
         // However it's archived (sidebar, phone, a session's ArchiveSession), nothing queued
         // for it runs afterwards.
         if on { SessionBroker.shared.clearQueue(id) }
@@ -260,6 +295,7 @@ final class Library {
     #endif
 
     func delete(_ id: String) {
+        guard !isProtected(id) else { return }
         setArchived(id, true)
         let log = FrogPaths.sessions.appending(path: "\(id).jsonl")
         #if DEBUG
@@ -293,6 +329,7 @@ final class Library {
         let cutoff = Date().addingTimeInterval(-Self.chatLifetime)
         let quiet = sessions.filter { s in
             s.isChat && s.modifiedDate < cutoff && !pinned.contains(s.id) && !archived.contains(s.id)
+                && !isProtected(s.id)
                 && live[s.id] == nil && window(for: s.id) == nil
         }
         guard !quiet.isEmpty else { return }

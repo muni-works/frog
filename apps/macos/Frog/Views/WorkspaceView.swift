@@ -973,7 +973,7 @@ extension WorkspaceView {
             renamingTitle = true
         }
         .disabled(conversation.sessionID == nil)
-        if let id = conversation.sessionID {
+        if let id = conversation.sessionID, !Library.shared.isProtected(id) {
             // This menu is the open conversation's own: archiving it always clears the view,
             // which is what ArchiveNav decides for every view of a session.
             Button("Archive") { ArchiveNav.archive(id, from: workspace) }

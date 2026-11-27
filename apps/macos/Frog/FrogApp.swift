@@ -23,6 +23,8 @@ struct FrogApp: App {
         // Settings › Lend left on: start lending again (it pauses itself on battery or heat).
         if !SingleInstance.isTesting {
             Task { @MainActor in MacLender.shared.start() }
+            // The frog pet, when it's wanted (View › Show Frog Pet).
+            Task { @MainActor in Pet.shared.sync() }
             // Which app a message and a set of settings come from, for an engine several apps
             // share (a cloud session open on the web too).
             Op.clientID = "mac-\(UUID().uuidString.prefix(8).lowercased())"

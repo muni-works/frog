@@ -70,6 +70,7 @@ struct FrogCommands: Commands {
     #endif
     @Environment(\.openWindow) private var openWindow
     @AppStorage("compactSidebar") private var compactSidebar = true
+    @AppStorage(Pet.defaultsKey) private var showPet = true
 
     #if DEBUG
     private var window: FrogWindow? { focusedWindow ?? staged.window }
@@ -207,6 +208,12 @@ struct FrogCommands: Commands {
             Divider()
             Toggle("Compact Sidebar", isOn: $compactSidebar)
             .disabled(window == nil)
+            if FeatureFlags.pet {
+                Button(showPet ? "Hide Frog Pet" : "Show Frog Pet") {
+                    showPet.toggle()
+                    Pet.shared.sync()
+                }
+            }
             Divider()
             Button((window?.sessionsShown ?? false) ? "Hide Sessions" : "Show Sessions") { window?.toggleSessions() }
                 .keyboardShortcut("s", modifiers: [.command, .control])

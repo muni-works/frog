@@ -21,6 +21,9 @@ struct FrogFace: View {
     /// Drawn at this moment instead of ticking on its own: for a frog snapshotted where nothing
     /// drives a timeline (the Dock tile).
     var at: Date?
+    /// Where the pupils are drawn toward, in grid units, on top of the mood's own eye motion
+    /// (the pet's eyes following the pointer). A pupil has about 40 units of room in its bump.
+    var look: CGSize = .zero
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// When the current mood began; its loop starts from frame 0 here.
@@ -45,7 +48,7 @@ struct FrogFace: View {
                 t: reduceMotion ? 0 : now.timeIntervalSince(at == nil ? since : .distantPast),
                 hop: reduceMotion ? nil : hopped.map { now.timeIntervalSince($0) })
             let unit = size / FrogMark.box.width
-            MarkCanvas(eyes: pose.eyes, frown: mood == .sad)
+            MarkCanvas(eyes: pose.eyes.shifted(by: look), frown: mood == .sad)
                 .frame(width: size, height: size)
                 .scaleEffect(x: pose.body.sx, y: pose.body.sy, anchor: FrogMark.feet)
                 .rotationEffect(.degrees(pose.body.rotation), anchor: FrogMark.feet)
@@ -258,6 +261,13 @@ struct Move: Equatable {
             .rotated(by: rotation * .pi / 180)
             .scaledBy(x: sx, y: sy)
             .translatedBy(x: -c.x, y: -c.y)
+    }
+
+    func shifted(by d: CGSize) -> Move {
+        var m = self
+        m.tx += d.width
+        m.ty += d.height
+        return m
     }
 
     func mix(_ to: Move, _ f: CGFloat) -> Move {

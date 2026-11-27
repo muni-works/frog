@@ -1246,9 +1246,10 @@ struct SessionList: View {
         if library.archived.contains(s.id) {
             // Unarchive never navigates: you're in the archive, restoring things, and stay.
             Button("Unarchive") { library.setArchived(s.id, false) }
-        } else {
+        } else if !library.isProtected(s.id) {
             // The row you're reading archives out from under you: the view follows to a new
-            // session (ArchiveNav). Any other row leaves you where you are.
+            // session (ArchiveNav). Any other row leaves you where you are. (The pet's own
+            // conversation has no Archive: it stays.)
             Button("Archive") { ArchiveNav.archive(s.id, from: workspace) }
         }
     }

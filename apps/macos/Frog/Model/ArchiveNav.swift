@@ -28,6 +28,9 @@ enum ArchiveNav {
     @MainActor
     static func archive(_ id: String, from workspace: Workspace?,
                         forward: ((Workspace) -> Void)? = nil) {
+        // The pet's conversation is never archived, so there is nothing to follow: returning
+        // here keeps the view (and its engine) exactly where it is.
+        guard !Library.shared.isProtected(id) else { return }
         let follows = workspace.map { shouldForward(afterArchiving: id, current: $0.showing) } ?? false
         // Taken before the archive lands: this is the conversation being cleared.
         let leaving = follows ? workspace?.conversation : nil

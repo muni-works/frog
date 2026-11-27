@@ -13,4 +13,8 @@ enum FeatureFlags {
     /// final message and rendered as a checklist where the changes strip renders, read-only —
     /// frog doesn't run the checks yet (step 4). Off: the changes strip renders as it always did.
     static let outcomeCard = false
+    /// The frog pet (macOS, `Pet`): a small frog at the bottom of the screen that holds out a
+    /// pad when a turn finishes while you're elsewhere, the model sends a note, or a session
+    /// needs a permission answer. On, it shows unless View › Hide Frog Pet turned it off.
+    static let pet = true
 }
