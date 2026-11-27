@@ -354,6 +354,16 @@ cover the whole session, not just the last few turns. Structure it under these h
 7. Next steps: the immediate next actions, in order. \
 Keep names, paths and error text verbatim. Do not call any tools. Output only the summary.";
 
+/// [`COMPACT_PROMPT`] for a plain chat (no folder), which may be one conversation kept for
+/// months (the Mac app's pet) on a model with a few thousand tokens of window: what a friend
+/// would remember, short enough to leave room for the conversation that follows it.
+const CHAT_COMPACT_PROMPT: &str = "Your context window is nearly full. Write a short summary of this conversation so \
+it can continue from it alone. Keep, as brief bullet points: \
+1. About the user: their name, preferences, and facts they shared about themselves. \
+2. Ongoing: open questions, plans, promises and anything they asked you to remember. \
+3. Recent: what the last few exchanges were about. \
+Use the user's own words for names and facts. Leave out small talk. Do not call any tools. Output only the summary.";
+
 pub struct Options {
     pub cfg: Config,
     pub profile_name: String,

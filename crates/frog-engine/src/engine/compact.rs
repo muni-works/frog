@@ -40,6 +40,10 @@ pub(super) fn is_overflow(e: &anyhow::Error) -> bool {
                 "prompt is too long",
                 "prompt too long",
                 "input too long",
+                // Apple's on-device model (see `HttpError::context_overflow`).
+                "no room for a reply",
+                "exceededcontextwindowsize",
+                "maximum allowed context size",
             ]
             .iter()
             .any(|needle| m.contains(needle))
@@ -218,7 +222,9 @@ impl Agent {
     /// too long after all — it's summarized in parts sized to the window and the parts are
     /// merged, instead of failing the turn.
     async fn summarize(&mut self, focus: Option<&str>) -> Result<(String, u64)> {
-        let mut instr = COMPACT_PROMPT.to_string();
+        // A chat has no files or code to carry forward, and the coding prompt's headings make
+        // a small model invent them; it keeps who the user is and what they said instead.
+        let mut instr = if self.chat { CHAT_COMPACT_PROMPT } else { COMPACT_PROMPT }.to_string();
         if let Some(f) = focus {
             instr.push_str(&format!("\nFocus especially on: {f}"));
         }

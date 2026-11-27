@@ -288,6 +288,12 @@ impl HttpError {
             "too large for this model",
             "input_length_exceeded",
             "request too large",
+            // Apple's on-device model, through the frog-apple sidecar: its own pre-flight
+            // ("leaving no room for a reply in the context of 8192") and FoundationModels'
+            // `exceededContextWindowSize(…)`, which has no space between the words.
+            "no room for a reply",
+            "exceededcontextwindowsize",
+            "maximum allowed context size",
         ]
         .iter()
         .any(|m| b.contains(m))

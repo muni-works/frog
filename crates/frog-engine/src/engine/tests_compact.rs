@@ -34,6 +34,17 @@ fn engine(
     fails: Vec<scripted::Fail>,
     script: Vec<Response>,
 ) -> (Handle, Arc<Mutex<Vec<String>>>) {
+    engine_as(false, believed, enforced, fails, script)
+}
+
+/// [`engine`], as a plain chat (`chat`) or a project session.
+fn engine_as(
+    chat: bool,
+    believed: u64,
+    enforced: Option<usize>,
+    fails: Vec<scripted::Fail>,
+    script: Vec<Response>,
+) -> (Handle, Arc<Mutex<Vec<String>>>) {
     let mut profile = Profile::new(ProviderKind::Ollama, "m");
     profile.tool_mode = ToolMode::Native;
     profile.context_window = Some(believed);
@@ -52,7 +63,7 @@ fn engine(
         sandbox: false,
         rich: false,
         subagent: false,
-        chat: false,
+        chat,
     };
     let mut client = scripted::Client::new(script);
     client.window = enforced;
@@ -296,4 +307,37 @@ fn an_overflow_is_recognized_in_a_stream_error_too() {
          model's context window is 65536 tokens"
     )));
     assert!(!is_overflow(&http(503, "model worker stopped")));
+    // Apple's on-device model, through frog-apple: its pre-flight, and FoundationModels' own.
+    assert!(is_overflow(&http(
+        400,
+        "{\"error\":{\"message\":\"Content contains 8301 tokens, leaving no room for a reply in the context of 8192.\"}}"
+    )));
+    assert!(is_overflow(&stream(
+        "exceededContextWindowSize(FoundationModels.LanguageModelSession.GenerationError.Context(debugDescription: \"Content contains 4200 tokens, which exceeds the maximum allowed context size of 4096.\"))"
+    )));
+}
+
+/// A long-lived chat (the Mac app's pet) on a small window compacts with the chat prompt, not
+/// the coding one: no files or code headings for a small model to make up.
+#[tokio::test]
+async fn a_chat_compacts_with_the_chat_prompt() {
+    let script = vec![reply("SUMMARY: the user is Sam."), reply("hi Sam")];
+    let (mut h, sent) = engine_as(true, 8_192, None, Vec::new(), script);
+    ready(&mut h).await;
+    // Past COMPACT_AT of an 8k window in one message.
+    let long = "my name is Sam and I like frogs. ".repeat(1_000);
+    let evs = turn(&mut h, &long).await;
+    assert_eq!(end_error(&evs), None);
+    assert_eq!(count(&evs, |e| matches!(e, Event::Compacted { .. })), 1);
+    let sent = sent.lock().unwrap();
+    assert!(
+        sent.iter().any(|r| r.contains("About the user")),
+        "chat prompt not sent"
+    );
+    assert!(
+        !sent.iter().any(|r| r.contains("Code details")),
+        "coding prompt sent to a chat"
+    );
+    drop(sent);
+    stop(h).await;
 }
