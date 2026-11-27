@@ -123,7 +123,8 @@ final class MacEffects: ConversationEffects {
             c?.answer(d)
         }
         Pet.shared.asked(
-            project: c.folder.lastPathComponent, request: request.name, id: request.id,
+            project: c.folder.lastPathComponent, request: request.name, arg: request.arg,
+            decides: Notifier.offersAllow(request), id: request.id,
             session: session, row: row)
     }
 

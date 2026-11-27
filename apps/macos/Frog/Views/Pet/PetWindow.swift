@@ -11,7 +11,8 @@ final class PetWindow {
     private let panel: PetPanel
     private var timer: Timer?
     private var fast = false
-    private var wasComposing = false
+    private var wasKeyed = false
+    private var wasReplying = false
 
     init(pet: Pet) {
         self.pet = pet
@@ -59,18 +60,20 @@ final class PetWindow {
         let size = PetLayout.size(awake: pet.awake, pads: pet.rows, composing: pet.composing)
         let frame = NSRect(origin: PetLayout.origin(visible: screen.visibleFrame), size: size)
         if panel.frame != frame { panel.setFrame(frame, display: true) }
-        // The chat is the only time the panel takes the keyboard. It's a non-activating panel,
-        // so it becomes key without bringing frog forward over the app you're in. It takes
-        // the keyboard once, as it opens: click back into your app and the chat stays up
-        // (a reply takes a while) without holding your keys.
-        if pet.composing {
-            if !wasComposing { panel.makeKey() }
+        // The chat and a pad's reply field are the only times the panel takes the keyboard.
+        // It's a non-activating panel, so it becomes key without bringing frog forward over
+        // the app you're in. It takes the keyboard once, as one opens: click back into your
+        // app and the chat stays up (a reply takes a while) without holding your keys.
+        if pet.wantsKeys {
+            // A reply opened beside an open chat takes it again: its field needs the keys.
+            if !wasKeyed || (pet.replying != nil && !wasReplying) { panel.makeKey() }
         } else if panel.isKeyWindow {
             // Hand the keyboard back to whatever had it.
             panel.orderOut(nil)
             panel.orderFrontRegardless()
         }
-        wasComposing = pet.composing
+        wasKeyed = pet.wantsKeys
+        wasReplying = pet.replying != nil
         pace(fast: pet.brain.near)
     }
 
@@ -135,7 +138,13 @@ struct PetView: View {
                         .padding(.bottom, PetLayout.padSpacing)
                 }
                 ForEach(pet.brain.pads) { pad in
-                    PetPadRow(pad: pad) { pet.take(pad) }
+                    Group {
+                        if pet.replying == pad.id {
+                            PetReplyField(pad: pad, pet: pet)
+                        } else {
+                            PetPadRow(pad: pad, pet: pet)
+                        }
+                    }
                         .frame(height: PetLayout.padHeight)
                         .padding(.bottom, PetLayout.padSpacing)
                 }
@@ -167,10 +176,11 @@ struct PetView: View {
     }
 }
 
-/// One pad: what it is, whose it is, and one click to go there.
+/// One pad: what it is, whose it is, and one click to go there. A permission request that
+/// a plain Allow can answer has Deny and Allow on it; a finished turn, a way to reply.
 private struct PetPadRow: View {
     let pad: PetPad
-    let action: () -> Void
+    let pet: Pet
 
     private var symbol: String {
         switch pad.kind {
@@ -194,23 +204,77 @@ private struct PetPadRow: View {
     }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: symbol).font(.system(size: 11, weight: .medium))
-                Text(pad.title).font(.frog(size: 12, weight: .medium))
-                if let detail = pad.detail {
-                    Text(detail).font(.frog(size: 12)).opacity(0.75)
+        HStack(spacing: 6) {
+            Button { pet.take(pad) } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: symbol).font(.system(size: 11, weight: .medium))
+                    Text(pad.title).font(.frog(size: 12, weight: .medium)).layoutPriority(1)
+                    if let detail = pad.detail {
+                        Text(detail).font(.frog(size: 12)).opacity(0.75).truncationMode(.tail)
+                    }
                 }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
             }
-            .lineLimit(1)
-            .foregroundStyle(ink)
-            .padding(.horizontal, 10)
-            .frame(maxHeight: .infinity)
-            .background(fill, in: Capsule())
+            .help(pad.detail.map { "\(pad.title): \($0)" } ?? pad.title)
+            if pad.kind == .permission, pad.decides {
+                action("xmark", "Deny") { pet.decide(pad, .deny) }
+                action("checkmark", "Allow") { pet.decide(pad, .allow) }
+            } else if pad.kind == .finished, pad.row ?? pad.session != nil {
+                action("arrowshape.turn.up.left", "Reply") { pet.startReply(pad) }
+            }
         }
         .buttonStyle(.plain)
+        .lineLimit(1)
+        .foregroundStyle(ink)
+        .padding(.horizontal, 10)
+        .frame(maxHeight: .infinity)
+        .background(fill, in: Capsule())
         .frame(maxWidth: PetLayout.padWidth, alignment: .leading)
-        .help(pad.detail.map { "\(pad.title): \($0)" } ?? pad.title)
+    }
+
+    private func action(_ symbol: String, _ label: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+/// A finished pad turned into a one-line reply to its session. Return sends it, Escape or the
+/// close button puts the pad back.
+private struct PetReplyField: View {
+    let pad: PetPad
+    let pet: Pet
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            TextField("Reply to \(pad.title)", text: $text)
+                .textFieldStyle(.plain)
+                .font(.frog(size: 12))
+                .focused($focused)
+                .onSubmit { pet.reply(pad, text) }
+                .onExitCommand { pet.stopReply() }
+                .help("Reply to \(pad.title): Return sends, Escape cancels")
+                .accessibilityLabel("Reply to \(pad.title)")
+            Button { pet.stopReply() } label: {
+                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            .help("Cancel reply")
+            .accessibilityLabel("Cancel reply")
+        }
+        .foregroundStyle(FrogMark.ink)
+        .padding(.horizontal, 10)
+        .frame(maxHeight: .infinity)
+        .background(FrogMark.skin, in: Capsule())
+        .frame(maxWidth: PetLayout.padWidth, alignment: .leading)
+        .onAppear { focused = true }
     }
 }
 
