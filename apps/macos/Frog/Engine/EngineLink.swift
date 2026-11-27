@@ -133,6 +133,10 @@ final class MacEffects: ConversationEffects {
         Pet.shared.answered(id)
     }
 
+    func titled(_ c: Conversation) {
+        Pet.shared.chat.keepTitle(c)
+    }
+
     func live(_ c: Conversation, running: Bool, waiting: Bool) {
         // A cloud session's events carry its engine's own id; its row is the gateway's.
         guard let id = c.cloudSession ?? c.sessionID else { return }

@@ -547,6 +547,9 @@ final class SessionBroker {
                 guard !trimmed.isEmpty else {
                     return c.replySession(r.id, error: "`title` is required.")
                 }
+                guard !Library.shared.isProtected(e.id) else {
+                    return c.replySession(r.id, error: "The frog's own conversation keeps its name.")
+                }
                 // An open conversation renames through its engine (Op.setTitle, the sidebar's
                 // own path); a closed one through the CLI, which writes the session's log.
                 if let target = tracked(e.id) {

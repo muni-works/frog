@@ -56,6 +56,7 @@ enum SettingsBindings {
         case "shortcuts": AnyView(ShortcutRows())
         // Models
         case "default-model": AnyView(DefaultModelRow(row: row))
+        case "pet-model": FeatureFlags.pet ? AnyView(PetModelRow(row: row)) : AnyView(EmptyView())
         case "machines": AnyView(MachinesRows())
         case "pair-machine": AnyView(PairMachineRow(row: row))
         case "frog-cloud": AnyView(FrogCloudRows())

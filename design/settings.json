@@ -64,6 +64,8 @@
 
     { "id": "default-model", "agent": "ask", "section": "models", "group": "Defaults", "platform": "both", "control": "menu",
       "label": "New conversations use", "description": "The last model you used, or one model every time." },
+    { "id": "pet-model", "section": "models", "group": "Defaults", "platform": "mac", "control": "menu",
+      "label": "The frog uses", "description": "The model for the frog's own conversation: the same as new conversations, or one just for it." },
     { "id": "machines", "section": "models", "group": "Machines", "platform": "both", "control": "list",
       "label": "Your machines", "description": "Each machine opens as a page: its memory, its models and its name." },
     { "id": "pair-machine", "section": "models", "group": "Machines", "platform": "invite", "control": "button",
