@@ -1,10 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// The pet's panel: borderless, clear, above other apps' windows and on every Space, never
-/// main, and key only while its message box is open, so it can't take focus from whatever
-/// you're typing in. It is only as big as
-/// the frog and its pads (`PetLayout`), so nothing under the rest of the screen is covered.
+/// The pet's panel: borderless, clear, above other apps' windows (and the menu bar, where the
+/// frog hangs) and on every Space, never main, and key only while its message box is open, so
+/// it can't take focus from whatever you're typing in. It is only as big as the frog and what
+/// it holds out (`PetLayout`), so nothing under the rest of the screen is covered.
 @MainActor
 final class PetWindow {
     private let pet: Pet
@@ -13,10 +13,15 @@ final class PetWindow {
     private var fast = false
     private var wasKeyed = false
     private var wasReplying = false
+    private var perch = PetPerch(x: 0, top: 0, bar: PetLayout.fallbackBar, notch: nil)
+    #if DEBUG
+    private var fakeNotch: NSPanel?
+    #endif
 
     init(pet: Pet) {
         self.pet = pet
-        panel = PetPanel(contentRect: NSRect(origin: .zero, size: PetLayout.frog),
+        let start = PetLayout.size(bar: PetLayout.fallbackBar)
+        panel = PetPanel(contentRect: NSRect(origin: .zero, size: start),
                          styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -34,12 +39,55 @@ final class PetWindow {
         // window to its content's minimum height, which keeps a sleeping frog from sinking;
         // inside a plain container it just fills whatever the panel is.
         host.sizingOptions = []
-        let container = NSView(frame: NSRect(origin: .zero, size: PetLayout.frog))
+        let container = NSView(frame: NSRect(origin: .zero, size: start))
         host.frame = container.bounds
         host.autoresizingMask = [.width, .height]
         container.addSubview(host)
         panel.contentView = container
+        panel.onBecomeKey = { [weak pet] in pet?.claimed() }
     }
+
+    /// Where the frog hangs on the main screen (the one with the menu bar).
+    private func find() -> PetPerch? {
+        guard let screen = NSScreen.screens.first else { return nil }
+        var (left, right, safeTop) = (screen.auxiliaryTopLeftArea, screen.auxiliaryTopRightArea, screen.safeAreaInsets.top)
+        #if DEBUG
+        // `-FrogPetNotch YES`: pretend this screen has a notch (and draw one), to see the frog
+        // at home on a display without.
+        if UserDefaults.standard.bool(forKey: "FrogPetNotch"), safeTop == 0 {
+            let f = screen.frame
+            let bar = max(f.maxY - screen.visibleFrame.maxY, PetLayout.fallbackBar)
+            let half: CGFloat = 92
+            left = CGRect(x: f.minX, y: f.maxY - bar, width: f.width / 2 - half, height: bar)
+            right = CGRect(x: f.midX + half, y: f.maxY - bar, width: f.width / 2 - half, height: bar)
+            safeTop = bar
+        }
+        #endif
+        return PetLayout.perch(frame: screen.frame, visible: screen.visibleFrame, safeTop: safeTop, left: left, right: right)
+    }
+
+    #if DEBUG
+    private func drawFakeNotch() {
+        guard UserDefaults.standard.bool(forKey: "FrogPetNotch"), let notch = perch.notch else { return }
+        let p = fakeNotch ?? {
+            let p = NSPanel(contentRect: notch, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
+            p.isOpaque = false
+            p.backgroundColor = .clear
+            p.hasShadow = false
+            p.level = .statusBar
+            p.ignoresMouseEvents = true
+            p.hidesOnDeactivate = false
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+            p.isReleasedWhenClosed = false
+            p.contentView = NSHostingView(rootView:
+                UnevenRoundedRectangle(bottomLeadingRadius: 10, bottomTrailingRadius: 10).fill(.black))
+            fakeNotch = p
+            return p
+        }()
+        if p.frame != notch { p.setFrame(notch, display: true) }
+        p.orderFrontRegardless()
+    }
+    #endif
 
     func show() {
         refit()
@@ -50,15 +98,24 @@ final class PetWindow {
         timer?.invalidate()
         timer = nil
         panel.orderOut(nil)
+        #if DEBUG
+        fakeNotch?.orderOut(nil)
+        fakeNotch = nil
+        #endif
     }
 
     /// Size and place the panel for what the pet shows now, and pace the pointer timer to
     /// match: slow while nobody is near (only watching for the pointer to come close, and for
     /// old news to fade), fast while its eyes are following.
     func refit() {
-        guard let screen = NSScreen.screens.first else { return }
-        let size = PetLayout.size(awake: pet.awake, pads: pet.rows, composing: pet.composing)
-        let frame = NSRect(origin: PetLayout.origin(visible: screen.visibleFrame), size: size)
+        guard let found = find() else { return }
+        perch = found
+        if pet.bar != perch.bar { pet.bar = perch.bar }
+        #if DEBUG
+        drawFakeNotch()
+        #endif
+        let size = PetLayout.size(bar: perch.bar, wing: pet.wing, dropped: pet.dropped.count, chat: pet.chatShown)
+        let frame = PetLayout.frame(perch, size: size)
         if panel.frame != frame { panel.setFrame(frame, display: true) }
         // The chat and a pad's reply field are the only times the panel takes the keyboard.
         // It's a non-activating panel, so it becomes key without bringing frog forward over
@@ -91,25 +148,24 @@ final class PetWindow {
     }
 
     private func tick() {
-        // The Dock showing or hiding moves the usable screen's bottom edge; follow it.
-        if let screen = NSScreen.screens.first {
-            let origin = PetLayout.origin(visible: screen.visibleFrame)
-            if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
-        }
-        pet.pointer(at: NSEvent.mouseLocation, frame: panel.frame)
+        // A display plugged in or the menu bar changing moves the perch; follow it.
+        if let found = find(), found != perch { refit() }
+        pet.pointer(at: NSEvent.mouseLocation, frame: panel.frame, eye: PetLayout.eye(perch))
     }
 }
 
 private final class PetPanel: NSPanel {
-    var onResignKey: (() -> Void)?
+    var onBecomeKey: (() -> Void)?
     /// Key only for the message box's text field (`becomesKeyOnlyIfNeeded`): a click on the
     /// frog or a pad never takes the keyboard from the app you're in.
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
-    override func resignKey() {
-        super.resignKey()
-        onResignKey?()
+    override func becomeKey() {
+        super.becomeKey()
+        onBecomeKey?()
     }
+    /// It hangs in the menu bar: AppKit must not push it down out of it.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
 /// Takes the first click: the panel is never key, so without this the click that should land
@@ -124,55 +180,57 @@ struct PetView: View {
     let pet: Pet
 
     var body: some View {
-        let awake = pet.awake
+        let bar = pet.bar
+        let size = PetLayout.face(bar: bar)
+        let slot = PetLayout.slot(bar: bar)
         VStack(alignment: .leading, spacing: 0) {
-            if awake {
-                if pet.composing {
-                    PetChatPanel(pet: pet)
-                        .frame(height: PetLayout.composerHeight)
-                        .padding(.bottom, PetLayout.padSpacing)
+            // Along the menu bar: the frog, hanging by one hand from the edge beside the notch,
+            // and its wing (a word, or the newest pad).
+            HStack(alignment: .center, spacing: PetLayout.gap) {
+                // A real button, so VoiceOver's press pokes it the way a click does. The frog
+                // is the app mark with a body (`FrogRig`), wearing the activity pill's moods.
+                Button { pet.poke() } label: {
+                    FrogRig(mood: pet.mood, pose: .hangOne, grips: [PetLayout.grip(bar: bar)], size: size,
+                            animating: pet.awake || pet.mood != .idle, look: pet.gaze)
+                        .padding(.leading, PetLayout.boxInset(bar: bar))
+                        .frame(width: slot.width, height: slot.height, alignment: .topLeading)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button("Hide Frog Pet") { pet.hide() }
+                }
+                .help("Message frog")
+                .accessibilityLabel("Frog pet")
                 if let quip = pet.quip {
-                    PetBubble(text: quip)
-                        .frame(height: PetLayout.padHeight)
-                        .padding(.bottom, PetLayout.padSpacing)
-                }
-                ForEach(pet.brain.pads) { pad in
-                    Group {
-                        if pet.replying == pad.id {
-                            PetReplyField(pad: pad, pet: pet)
-                        } else {
-                            PetPadRow(pad: pad, pet: pet)
-                        }
-                    }
-                        .frame(height: PetLayout.padHeight)
-                        .padding(.bottom, PetLayout.padSpacing)
+                    PetBubble(text: quip).frame(height: PetLayout.chip(bar: bar))
+                } else if let pad = pet.brain.pads.first {
+                    row(pad).frame(height: PetLayout.chip(bar: bar))
                 }
             }
-            // A real button, so VoiceOver's press pokes it the way a click does. The frog is the
-            // app mark, live (`FrogFace`): its moods are the ones the activity pill wears.
-            Button { pet.poke() } label: {
-                FrogFace(mood: pet.mood, size: PetLayout.face, hop: pet.hops,
-                         animating: awake || pet.mood != .idle, look: pet.gaze)
-                    // The mark's square has empty grid under the feet; awake, drop that below
-                    // the screen edge so the frog sits on it. Asleep, the top of the square is
-                    // what shows: its eyes, over the edge.
-                    .offset(y: awake ? PetLayout.feetGap : 0)
-                    .frame(width: PetLayout.frog.width,
-                           height: awake ? PetLayout.frog.height : PetLayout.asleepHeight,
-                           alignment: awake ? .bottom : .top)
-                    .contentShape(Rectangle())
+            .frame(height: bar)
+            // Below the bar, growing down and away from the middle of the screen: the rest of
+            // the pads, then its conversation.
+            ForEach(pet.dropped) { pad in
+                row(pad)
+                    .frame(height: PetLayout.padHeight)
+                    .padding(.top, PetLayout.padSpacing)
             }
-            .buttonStyle(.plain)
-            .contextMenu {
-                Button("Hide Frog Pet") { pet.hide() }
+            if pet.chatShown {
+                PetChatPanel(pet: pet)
+                    .frame(width: PetLayout.composerWidth, height: PetLayout.composerHeight)
+                    .padding(.top, PetLayout.padSpacing)
             }
-            .help("Message frog")
-            .accessibilityLabel("Frog pet")
         }
-        // Asleep, the panel is shorter than the frog: pin the frog's top so its eyes are the
-        // part that shows. Awake, it sits on the bottom edge with its pads above it.
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: awake ? .bottomLeading : .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    @ViewBuilder private func row(_ pad: PetPad) -> some View {
+        if pet.replying == pad.id {
+            PetReplyField(pad: pad, pet: pet)
+        } else {
+            PetPadRow(pad: pad, pet: pet)
+        }
     }
 }
 
@@ -293,8 +351,10 @@ private struct PetBubble: View {
     }
 }
 
-/// The chat beside the frog: its one conversation, newest at the bottom, and a field. Return
-/// sends; Escape or a click on the frog closes it. Clicking back into another app leaves it up.
+/// The chat that drops from the notch: its one conversation, newest at the bottom, and a
+/// field. It is the notch's own black, growing out of it. Hovering the frog peeks at it; a
+/// click on the frog or in the field makes it stay. Return sends; Escape or a click on the
+/// frog closes it. Clicking back into another app leaves it up.
 private struct PetChatPanel: View {
     let pet: Pet
     @State private var text = ""
@@ -345,10 +405,13 @@ private struct PetChatPanel: View {
                 .padding(.horizontal, 12)
                 .frame(height: 36)
         }
-        .background(Color(nsColor: .windowBackgroundColor), in: Self.shape)
+        .background(Color.black, in: Self.shape)
         .clipShape(Self.shape)
-        .overlay(Self.shape.strokeBorder(Color(nsColor: .separatorColor)))
-        .onAppear { focused = true }
+        .overlay(Self.shape.strokeBorder(Color.white.opacity(0.12)))
+        .environment(\.colorScheme, .dark)
+        // Only a chat that was clicked open takes the field: a peek leaves your keys alone.
+        .onAppear { focused = pet.composing }
+        .onChange(of: pet.composing) { focused = pet.composing }
     }
 
     private var header: some View {

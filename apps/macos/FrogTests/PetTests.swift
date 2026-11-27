@@ -74,17 +74,86 @@ final class PetTests: XCTestCase {
     }
 
     func testPanelIsOnlyAsBigAsWhatItShows() {
-        XCTAssertEqual(PetLayout.size(awake: false, pads: 3), CGSize(width: PetLayout.face, height: PetLayout.asleepHeight), "asleep: just its eyes")
-        let writing = PetLayout.size(awake: true, pads: 1, composing: true)
-        XCTAssertEqual(writing.width, PetLayout.composerWidth)
-        XCTAssertEqual(writing.height, PetLayout.frog.height + PetLayout.padHeight + PetLayout.composerHeight + 2 * PetLayout.padSpacing)
-        XCTAssertEqual(PetLayout.size(awake: true, pads: 0), PetLayout.frog)
-        let two = PetLayout.size(awake: true, pads: 2)
-        XCTAssertEqual(two.width, PetLayout.padWidth)
-        XCTAssertEqual(two.height, PetLayout.frog.height + 2 * (PetLayout.padHeight + PetLayout.padSpacing))
-        // It sits on the usable screen's bottom edge, so it rides up when the Dock shows.
-        let visible = CGRect(x: 0, y: 70, width: 1440, height: 800)
-        XCTAssertEqual(PetLayout.origin(visible: visible), CGPoint(x: PetLayout.inset, y: 70))
+        let bar: CGFloat = 37
+        let slot = PetLayout.slot(bar: bar)
+        XCTAssertEqual(PetLayout.size(bar: bar), slot, "at rest: just the frog, inside the menu bar")
+        XCTAssertEqual(slot.height, bar)
+        XCTAssertLessThanOrEqual(PetLayout.face(bar: bar) * 1.22, bar, "grip to toes fits the bar")
+        XCTAssertLessThanOrEqual(PetLayout.face(bar: 24) * 1.22, 24)
+        let wing = PetLayout.size(bar: bar, wing: true)
+        XCTAssertEqual(wing, CGSize(width: slot.width + PetLayout.gap + PetLayout.padWidth, height: bar), "a pad rides along the bar")
+        let open = PetLayout.size(bar: bar, wing: true, dropped: 2, chat: true)
+        XCTAssertEqual(open.width, PetLayout.composerWidth)
+        XCTAssertEqual(open.height, bar + 2 * (PetLayout.padHeight + PetLayout.padSpacing) + PetLayout.composerHeight + PetLayout.padSpacing)
+    }
+
+    func testHangsBesideTheNotchAndGrowsAwayFromIt() {
+        // A 14-inch MacBook Pro: 1512 wide, a notch 185 wide and 37 tall.
+        let frame = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let visible = CGRect(x: 0, y: 0, width: 1512, height: 945)
+        let left = CGRect(x: 0, y: 945, width: 663.5, height: 37)
+        let right = CGRect(x: 848.5, y: 945, width: 663.5, height: 37)
+        let perch = PetLayout.perch(frame: frame, visible: visible, safeTop: 37, left: left, right: right)
+        XCTAssertEqual(perch.notch, CGRect(x: 663.5, y: 945, width: 185, height: 37))
+        XCTAssertEqual(perch.x, 848.5, "the notch's right wall")
+        XCTAssertEqual(perch.bar, 37)
+        let open = PetLayout.frame(perch, size: PetLayout.size(bar: perch.bar, wing: true, dropped: 1, chat: true))
+        XCTAssertEqual(open.maxY, 982, "it hangs from the top of the screen")
+        XCTAssertGreaterThan(open.minX, perch.notch!.maxX, "nothing is drawn in the notch, or back across the middle")
+        XCTAssertTrue(PetLayout.frame(perch, size: PetLayout.size(bar: perch.bar)).minY >= 945, "at rest it stays inside the menu bar")
+
+        // No notch: the middle of the top edge, sized to the menu bar that's there.
+        let tv = PetLayout.perch(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), visible: CGRect(x: 0, y: 0, width: 1920, height: 1050), safeTop: 0, left: nil, right: nil)
+        XCTAssertEqual(tv, PetPerch(x: 960, top: 1080, bar: 30, notch: nil))
+        // The menu bar hidden: a bar's worth anyway.
+        let hidden = PetLayout.perch(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), visible: CGRect(x: 0, y: 0, width: 1920, height: 1080), safeTop: 0, left: nil, right: nil)
+        XCTAssertEqual(hidden.bar, PetLayout.fallbackBar)
+    }
+
+    func testOpensUpOnlyWhenThePointerRestsOnIt() {
+        let pet = Pet()
+        let frame = CGRect(x: 100, y: 100, width: 40, height: 30)
+        let (on, off) = (CGPoint(x: 110, y: 110), CGPoint(x: 600, y: 600))
+        let t = Date(timeIntervalSinceReferenceDate: 0)
+        pet.pointer(at: on, frame: frame, eye: on, now: t)
+        XCTAssertFalse(pet.hovering, "passing over it on the way to a menu opens nothing")
+        pet.pointer(at: on, frame: frame, eye: on, now: t + PetBrain.dwell + 0.01)
+        XCTAssertTrue(pet.hovering)
+        XCTAssertTrue(pet.chatShown, "resting on it peeks at the conversation")
+        XCTAssertFalse(pet.wantsKeys, "a peek never takes the keyboard")
+        pet.pointer(at: off, frame: frame, eye: on, now: t + 2)
+        XCTAssertFalse(pet.chatShown, "and it closes when the pointer leaves")
+
+        // A click in the peeked chat's field makes it a conversation that stays.
+        pet.pointer(at: on, frame: frame, eye: on, now: t + 3)
+        pet.pointer(at: on, frame: frame, eye: on, now: t + 4)
+        pet.claimed()
+        XCTAssertTrue(pet.composing)
+        pet.pointer(at: off, frame: frame, eye: on, now: t + 5)
+        XCTAssertTrue(pet.chatShown)
+
+        // Closed by hand with the pointer still on it: it stays shut until the pointer has left.
+        pet.pointer(at: on, frame: frame, eye: on, now: t + 6)
+        pet.stopComposing()
+        pet.pointer(at: on, frame: frame, eye: on, now: t + 7)
+        pet.pointer(at: on, frame: frame, eye: on, now: t + 8)
+        XCTAssertFalse(pet.chatShown)
+        pet.setEnabled(false)
+    }
+
+    func testTheNewestPadRidesTheBarAndTheRestDropOnHover() {
+        let pet = Pet()
+        pet.turnEnded(title: "one", session: "a", row: "a", end: .complete, frontmost: false)
+        pet.turnEnded(title: "two", session: "b", row: "b", end: .complete, frontmost: false)
+        XCTAssertTrue(pet.wing)
+        XCTAssertTrue(pet.dropped.isEmpty, "nobody on it: one pad along the bar, nothing over the window")
+        let frame = CGRect(x: 100, y: 100, width: 40, height: 30)
+        let on = CGPoint(x: 110, y: 110)
+        let t = Date(timeIntervalSinceReferenceDate: 0)
+        pet.pointer(at: on, frame: frame, eye: on, now: t)
+        pet.pointer(at: on, frame: frame, eye: on, now: t + 1)
+        XCTAssertEqual(pet.dropped.map(\.title), ["one"])
+        pet.setEnabled(false)
     }
 
     func testAFinishedTurnIsAPadOnlyWhenYouAreElsewhereAndItCompleted() {

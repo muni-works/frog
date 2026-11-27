@@ -27,6 +27,9 @@ struct PetBrain: Equatable {
     static let capacity = 4
     /// How close the pointer comes before the pet wakes, in points from its edge.
     static let wakeRadius: CGFloat = 90
+    /// How long the pointer rests on the pet before it opens up: a trip to the menus passes
+    /// straight over it.
+    static let dwell: TimeInterval = 0.35
     /// How long ignored news stays up. A note is the model asking for a look, so it gets a few
     /// minutes; a finished turn waits longer, and goes anyway when frog comes forward. A
     /// permission request never fades: that session is stopped until it's answered.
@@ -109,44 +112,96 @@ struct PetBrain: Equatable {
     }
 }
 
+/// Where the frog hangs: the top of the screen beside the notch, inside the menu bar. On a
+/// display without a notch it hangs from the same edge at the middle of the screen.
+struct PetPerch: Equatable {
+    /// The screen x of the edge it hangs beside (the notch's right wall), and the screen's top.
+    var x: CGFloat
+    var top: CGFloat
+    /// The menu bar's height: the frog is sized to hang inside it.
+    var bar: CGFloat
+    /// The notch, when the screen has one (screen coordinates).
+    var notch: CGRect?
+}
+
 /// Where the pet's panel sits and how big it is. The panel is only ever as large as what it
 /// draws, so it never covers (or takes clicks from) anything it isn't showing.
 enum PetLayout {
-    /// The mark's square (`FrogFace`'s size).
-    static let face: CGFloat = 88
-    /// The empty grid under the mark's feet (`FrogMark.feet`), which sits below the edge.
-    static let feetGap: CGFloat = face * (1 - FrogMark.feet.y)
-    /// Room over its head for a hop (the done hop rises 120 of the mark's 704 units).
-    static let headroom: CGFloat = 16
-    /// The frog's slot, awake: the mark standing on the edge, with room to hop.
-    static let frog = CGSize(width: face, height: face - feetGap + headroom)
-    /// Asleep, only its eyes show above the bottom edge.
-    static let asleepHeight: CGFloat = 36
-    /// The chat that opens beside the frog when it's clicked: its conversation and a field.
+    /// The menu bar's height when the screen can't say (it hides, or a space is full screen).
+    static let fallbackBar: CGFloat = 24
+    /// The chat that drops from the notch when the frog is hovered or clicked.
     static let composerHeight: CGFloat = 340
     static let composerWidth: CGFloat = 360
     static let padHeight: CGFloat = 26
     static let padSpacing: CGFloat = 5
     static let padWidth: CGFloat = 230
-    static let inset: CGFloat = 18
+    /// Between the notch's wall and the frog's hand, and between the frog and its wing.
+    static let gap: CGFloat = 3
 
-    static func size(awake: Bool, pads: Int, composing: Bool = false) -> CGSize {
-        guard awake else { return CGSize(width: frog.width, height: asleepHeight) }
-        guard pads > 0 || composing else { return frog }
-        var stack = CGFloat(pads) * (padHeight + padSpacing)
-        if composing { stack += composerHeight + padSpacing }
-        return CGSize(width: composing ? composerWidth : padWidth, height: frog.height + stack)
+    /// The rig's `size` for a menu bar: a hanging frog is about 1.2 of its sitting box from
+    /// its grip to its toes, and the whole of it stays inside the bar.
+    static func face(bar: CGFloat) -> CGFloat {
+        min(32, max(18, (bar / 1.22).rounded(.down)))
     }
 
-    /// Bottom left of the usable screen (above the Dock when it shows, at the screen edge when
-    /// it hides): the corner a full-size window is least likely to have anything in.
-    static func origin(visible: CGRect) -> CGPoint {
-        CGPoint(x: visible.minX + inset, y: visible.minY)
+    /// The frog's slot: its box plus room either side for the bent arm and the sway.
+    static func slot(bar: CGFloat) -> CGSize {
+        CGSize(width: (face(bar: bar) * 1.4).rounded(.up), height: bar)
+    }
+
+    /// Where the frog's box starts in its slot, and the point its hand holds (in the rig's
+    /// own space: the box's top left is the origin, y down). Left of the box's middle, so it
+    /// hangs by its left arm with its head clear to the right.
+    static func boxInset(bar: CGFloat) -> CGFloat { face(bar: bar) * 0.2 }
+    static func grip(bar: CGFloat) -> CGPoint {
+        let s = face(bar: bar)
+        return CGPoint(x: s * 0.1, y: s * 0.08)
+    }
+
+    /// A pad in the wing is as tall as the bar leaves room for.
+    static func chip(bar: CGFloat) -> CGFloat { min(padHeight, bar - 4) }
+
+    /// - wing: a pad (or a word) held out along the menu bar, beside the frog.
+    /// - dropped: pad rows below the bar (the rest of them, while hovered).
+    /// - chat: the transcript, below those.
+    static func size(bar: CGFloat, wing: Bool = false, dropped: Int = 0, chat: Bool = false) -> CGSize {
+        let slot = slot(bar: bar)
+        var width = slot.width
+        if wing { width += gap + padWidth }
+        if dropped > 0 { width = max(width, padWidth) }
+        if chat { width = max(width, composerWidth) }
+        var height = bar + CGFloat(dropped) * (padHeight + padSpacing)
+        if chat { height += composerHeight + padSpacing }
+        return CGSize(width: width, height: height)
+    }
+
+    /// The perch on a screen. `safeTop` and the two areas are `NSScreen`'s (`safeAreaInsets.top`,
+    /// `auxiliaryTopLeftArea`, `auxiliaryTopRightArea`): with a notch they bound it; without,
+    /// the frog hangs at the middle of the top edge.
+    static func perch(frame: CGRect, visible: CGRect, safeTop: CGFloat, left: CGRect?, right: CGRect?) -> PetPerch {
+        let menuBar = frame.maxY - visible.maxY
+        if safeTop > 0, let left, let right, right.minX > left.maxX {
+            let notch = CGRect(x: left.maxX, y: frame.maxY - safeTop, width: right.minX - left.maxX, height: safeTop)
+            return PetPerch(x: notch.maxX, top: frame.maxY, bar: safeTop, notch: notch)
+        }
+        return PetPerch(x: frame.midX, top: frame.maxY, bar: menuBar >= 20 ? menuBar : fallbackBar, notch: nil)
+    }
+
+    /// The panel's frame: its top left is just right of the perch, and it grows right and
+    /// down from there, never back across the middle of the screen.
+    static func frame(_ perch: PetPerch, size: CGSize) -> CGRect {
+        CGRect(x: perch.x + gap, y: perch.top - size.height, width: size.width, height: size.height)
+    }
+
+    /// Where its eyes are, in screen coordinates, for the gaze.
+    static func eye(_ perch: PetPerch) -> CGPoint {
+        let s = face(bar: perch.bar)
+        return CGPoint(x: perch.x + gap + boxInset(bar: perch.bar) + s * 0.55, y: perch.top - s * 0.45)
     }
 }
 
-/// The frog pet: a small frog at the bottom of the screen that sleeps until something needs
-/// you, then holds it out as a pad. Fed by the same conversation events as notifications
+/// The frog pet: a small frog hanging beside the notch that rests until something needs
+/// you, then holds it out as a pad along the menu bar. Fed by the same conversation events as notifications
 /// (`MacEffects`); clicking a pad brings frog forward on that session.
 @MainActor
 @Observable
@@ -201,14 +256,34 @@ final class Pet {
     /// The frog's own conversation, the one the chat shows.
     let chat = PetChat()
 
+    /// The pointer has rested on the pet (`PetBrain.dwell`): it opens up, showing every pad
+    /// and its conversation, until the pointer leaves.
+    private(set) var hovering = false
+    /// The menu bar's height where it hangs (`PetPerch.bar`), set by its window.
+    var bar = PetLayout.fallbackBar
+
     /// Awake while it has something to show, someone near, something to say, or its message
     /// box open.
     var awake: Bool { brain.awake || quip != nil || composing || replying != nil }
     /// The panel takes the keyboard only for a text field: the chat, or a reply.
     var wantsKeys: Bool { composing || replying != nil }
-    /// Rows stacked above the frog: its pads, plus the quip while there is one.
+    /// Rows it is showing: its pads, plus the quip while there is one.
     var rows: Int { brain.pads.count + (quip == nil ? 0 : 1) }
+    /// Something is held out along the menu bar: a word, or the newest pad.
+    var wing: Bool { rows > 0 }
+    /// The pads below the bar: all but the one in the wing, while it's opened up (or one of
+    /// them has its reply field open). A word in the wing pushes every pad down.
+    var dropped: [PetPad] {
+        let rest = quip == nil ? Array(brain.pads.dropFirst()) : brain.pads
+        guard hovering || composing || rest.contains(where: { $0.id == replying }) else { return [] }
+        return rest
+    }
+    /// The transcript is down: clicked open, or peeked at by hovering.
+    var chatShown: Bool { composing || hovering }
 
+    @ObservationIgnored private var hoverSince: Date?
+    /// Closed by hand: don't peek again until the pointer has left.
+    @ObservationIgnored private var dismissed = false
     @ObservationIgnored private var window: PetWindow?
     @ObservationIgnored private var focusObserver: NSObjectProtocol?
     @ObservationIgnored private var quipTask: Task<Void, Never>?
@@ -263,6 +338,8 @@ final class Pet {
             brain.removeAll()
             running.removeAll()
             composing = false
+            hovering = false
+            hoverSince = nil
             replyTarget = nil
             flash = nil
             chat.release()
@@ -388,18 +465,31 @@ final class Pet {
         say("sent")
     }
 
-    /// Clicking the frog opens the chat beside it; clicking again closes it.
+    /// Clicking the frog opens the chat under it (and gives it the keyboard); clicking again
+    /// closes it.
     func poke() {
         hops += 1
         FrogSounds.shared.play(.plip)
-        composing.toggle()
-        if composing { chat.peek() }
+        if composing { return stopComposing() }
+        composing = true
+        chat.peek()
         refit()
     }
 
+    /// Closed by hand: it stays shut, hover or not, until the pointer has gone away.
     func stopComposing() {
-        guard composing else { return }
+        guard composing || hovering else { return }
         composing = false
+        hovering = false
+        dismissed = true
+        refit()
+    }
+
+    /// The panel took the keyboard while only peeked at (a click in its field): it's a
+    /// conversation now, and stays open when the pointer leaves.
+    func claimed() {
+        guard hovering, !composing else { return }
+        composing = true
         refit()
     }
 
@@ -447,26 +537,49 @@ final class Pet {
 
     // MARK: The pointer
 
-    /// Called by the window's timer with the pointer in screen coordinates.
-    func pointer(at mouse: CGPoint, frame: CGRect) {
+    /// Called by the window's timer with the pointer in screen coordinates: `frame` is the
+    /// panel's, `eye` where the frog's eyes are.
+    func pointer(at mouse: CGPoint, frame: CGRect, eye: CGPoint, now: Date = .now) {
         let near = PetBrain.isNear(mouse, frame: frame)
         if near != brain.near {
             brain.near = near
             refit()
         }
         if brain.expire() { refit() }
+        hover(over: frame.insetBy(dx: -3, dy: -3).contains(mouse), now: now)
         // The eyes follow only a pointer that's close; holding pads with nobody near, it
         // looks straight ahead (and the window's timer stays slow).
         guard near else {
             if gaze != .zero { gaze = .zero }
             return
         }
-        // The eyes sit near the top of the frog, which is at the panel's bottom left.
-        let eye = CGPoint(x: frame.minX + PetLayout.frog.width / 2, y: frame.minY + PetLayout.frog.height * 0.7)
         let g = PetBrain.gaze(from: eye, to: mouse, reach: 36)
         // Screen y runs up, the view's runs down.
         let next = CGSize(width: g.width, height: -g.height)
         if abs(next.width - gaze.width) > 2 || abs(next.height - gaze.height) > 2 { gaze = next }
+    }
+
+    /// Opens up once the pointer has rested on it, and closes when the pointer leaves (a
+    /// chat that was clicked open stays: `composing`).
+    private func hover(over: Bool, now: Date) {
+        guard over else {
+            hoverSince = nil
+            dismissed = false
+            if hovering {
+                hovering = false
+                refit()
+            }
+            return
+        }
+        guard !hovering, !dismissed else { return }
+        guard let since = hoverSince else {
+            hoverSince = now
+            return
+        }
+        guard now.timeIntervalSince(since) >= PetBrain.dwell else { return }
+        hovering = true
+        chat.peek()
+        refit()
     }
 
     private func refit() { window?.refit() }
