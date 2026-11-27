@@ -38,8 +38,20 @@ final class PetChat {
             return Conversation(folder: Frog.chatFolder,
                                 arguments: SessionBroker.resumeArguments(resume, chat: true), model: nil)
         }
-        let launch = Workspace.launch([], chat: true, model: startingModel())
+        let launch = Workspace.launch(companion, chat: true, model: startingModel())
         return Conversation(folder: Frog.chatFolder, arguments: launch.arguments, model: launch.model)
+    }
+
+    /// `--companion`: the frog does its work by starting other sessions (each in its own folder,
+    /// with its own tools and permission mode), never by moving into a folder itself, and the
+    /// engine tells it what it is. A flag rather than state the engine keeps, so it goes on
+    /// every launch of this session, whoever starts the engine.
+    static let companion = ["--companion"]
+
+    /// The flags a resume of session `id` adds: `companion` for the pet's own session (a
+    /// window or the broker may be the one reopening it), nothing for any other.
+    static func flags(resuming id: String) -> [String] {
+        Library.shared.isProtected(id) ? companion : []
     }
 
     /// The pet's session id, once it has one.

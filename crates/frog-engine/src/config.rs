@@ -298,6 +298,12 @@ pub struct Config {
     /// `StartSession`; kept in the session log so a resume stays one). Not a config.toml key.
     #[serde(skip)]
     pub worker: bool,
+    /// A chat that stays a chat and does its work through other sessions (`--companion`, the
+    /// Mac's frog pet): no `UseFolder`, so it never gains file or shell tools of its own, and
+    /// its prompt says what it is. Passed on every launch, resumes included. Not a
+    /// config.toml key.
+    #[serde(skip)]
+    pub companion: bool,
     /// The person (or their own script) drives this engine directly, over a client that never
     /// marks text typed: `frog -p`, an editor over ACP. `/remember` and `/forget` then work
     /// untyped; in a session an app hosts they need text the person typed in its composer

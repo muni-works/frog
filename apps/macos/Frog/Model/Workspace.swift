@@ -549,7 +549,10 @@ final class Workspace {
     /// used. (Passing the picker's model there flipped every session opened from the sidebar,
     /// managers' workers included, to whatever the last chat used.)
     static func launch(_ arguments: [String], chat: Bool, model: String?) -> (arguments: [String], model: String?) {
-        if arguments.first == "-r" { return (arguments + engineFlags(chat: chat, mode: false), nil) }
+        if arguments.first == "-r" {
+            let id = arguments.count > 1 ? arguments[1] : ""
+            return (arguments + engineFlags(chat: chat, mode: false) + PetChat.flags(resuming: id), nil)
+        }
         return (arguments + engineFlags(chat: chat), model)
     }
 

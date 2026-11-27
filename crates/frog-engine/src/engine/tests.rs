@@ -15484,3 +15484,58 @@ async fn a_turn_stopped_mid_stream_reports_the_cut_off_call() {
         }
     }
 }
+
+/// A `--companion` chat (the Mac's frog pet) with a client that hosts sessions is offered the
+/// session tools and never `UseFolder`, and its prompt says what it is; a plain chat keeps
+/// `UseFolder` and gets no companion text.
+#[tokio::test]
+async fn a_companion_chat_works_through_sessions_and_never_takes_a_folder() {
+    async fn first_request(companion: bool) -> String {
+        let mut profile = Profile::new(ProviderKind::Ollama, "test");
+        // Above the small window, where a chat is offered no tools at all.
+        profile.context_window = Some(32_768);
+        profile.tool_mode = ToolMode::Native;
+        let opts = Options {
+            cfg: Config {
+                hermetic: true,
+                companion,
+                ..Config::default()
+            },
+            profile_name: "test".into(),
+            profile,
+            cwd: std::env::temp_dir(),
+            mode: Mode::Default,
+            can_ask: true,
+            resume: None,
+            store: None,
+            sandbox: false,
+            rich: false,
+            subagent: false,
+            chat: true,
+        };
+        let client = scripted::Client::new(vec![reply(vec![text("hi")], Stop::End)]);
+        let sent = client.sent.clone();
+        let mut h = start(opts, Provider::Scripted(client)).unwrap();
+        caps_and_id(&mut h).await;
+        run_now(&mut h, "what can you do?").await;
+        shutdown(h).await;
+        sent.lock().unwrap()[0].clone()
+    }
+    let pet = first_request(true).await;
+    let tools = offered_tools(std::slice::from_ref(&pet));
+    for t in [
+        crate::tools::sessions::START,
+        crate::tools::sessions::LIST,
+        crate::tools::sessions::STATUS,
+        crate::tools::sessions::READ,
+    ] {
+        assert!(tools.iter().any(|n| n == t), "{t} missing: {tools:?}");
+    }
+    assert!(!tools.iter().any(|n| n == crate::folder::TOOL), "{tools:?}");
+    assert!(!tools.iter().any(|n| n == "Bash" || n == "Read" || n == "Edit"), "{tools:?}");
+    assert!(pet.contains("# You are the frog"), "{pet}");
+
+    let chat = first_request(false).await;
+    assert!(offered_tools(std::slice::from_ref(&chat)).iter().any(|n| n == crate::folder::TOOL));
+    assert!(!chat.contains("# You are the frog"));
+}
