@@ -26,6 +26,8 @@ struct PaneView: View {
     /// This pane's width: when it can't fit the rail beside the transcript's column, the column
     /// gives way rather than running under the rail.
     @State private var width: CGFloat = 1_200
+    /// The pointer is over this pane: a split pane shows its close button.
+    @State private var hovering = false
 
 
     private var workspace: Workspace { pane.workspace }
@@ -39,6 +41,11 @@ struct PaneView: View {
     /// the rail stands inside the pane's trailing inset, so it's what the column leaves.
     private func gutter(_ w: CGFloat) -> CGFloat {
         max(0, (w - insets.leading - insets.trailing - 820) / 2 - 12)
+    }
+
+    /// Whether a pane draws its close button: only split, and then on hover or while focused.
+    static func showsClose(split: Bool, hovering: Bool, focused: Bool) -> Bool {
+        split && (hovering || focused)
     }
 
     var body: some View {
@@ -87,6 +94,23 @@ struct PaneView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
+        // Split, a pane offers its own close button on hover (or while focused): it closes this
+        // pane, not the focused one. Unsplit, nothing.
+        .overlay(alignment: .topLeading) {
+            if Self.showsClose(split: number != nil, hovering: hovering, focused: focused) {
+                Button { panes.close(pane) } label: {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).frame(width: 22, height: 22)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Tokens.textSecondary)
+                .help("Close pane (⌃⌘W)")
+                .accessibilityLabel("Close pane")
+                .padding(.top, inset)
+                .padding(.leading, insets.leading + inset)
+            }
+        }
+        .onHover { hovering = $0 }
         // Nothing (rail, inspector) draws into the pane beside it; open at the top for the
         // inspector's run up under the title bar.
         .clipShape(TitleBarClip(open: underTitleBar))
