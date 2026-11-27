@@ -13,6 +13,9 @@ struct PetPad: Identifiable, Equatable, Sendable {
     /// Where clicking the pad goes (`Library.reveal`).
     var session: String?
     var row: String?
+    /// A permission pad that a plain Allow can answer from the pet. A Customize proposal
+    /// can't (`Notifier.offersAllow`): its pad only opens the card.
+    var decides = false
     /// When it arrived: news you ignore fades (`PetBrain.expire`).
     var at = Date.now
 }
@@ -85,6 +88,17 @@ struct PetBrain: Equatable {
         frame.insetBy(dx: -wakeRadius, dy: -wakeRadius).contains(mouse)
     }
 
+    /// The face: a question beats everything, then a turn that just ended, then what running
+    /// sessions are doing.
+    static func mood(asking: Bool, flash: FrogMood?, live: [FrogMood]) -> FrogMood {
+        if asking { return .waiting }
+        if let flash { return flash }
+        guard !live.isEmpty else { return .idle }
+        // Several sessions at once: the busiest face wins (writing over reading over thinking).
+        for m in [FrogMood.working, .reading, .thinking] where live.contains(m) { return m }
+        return .working
+    }
+
     /// How far the pupils shift toward the pointer: a unit direction scaled to a few points,
     /// zero when the pointer is on the eye. `eye` and `mouse` are in the same space, y up.
     static func gaze(from eye: CGPoint, to mouse: CGPoint, reach: CGFloat = 2.5) -> CGSize {
@@ -153,12 +167,29 @@ final class Pet {
     /// Sessions with a turn running now (`MacEffects.live`).
     private(set) var running: Set<String> = []
 
-    /// The face it wears, from the moods the app mark already has: head tilted and wide-eyed
-    /// while a session is stopped on a question, throat pumping while frog is working, and
-    /// otherwise breathing and blinking.
+    /// A turn just ended: a hop of joy, or a slump when it failed. Gone after a moment.
+    private(set) var flash: FrogMood?
+    /// The finished pad whose reply field is open, in place of the pad. Derived from the
+    /// pads, so a pad that fades or is pushed out takes its field (and the keyboard) with it.
+    var replying: String? {
+        guard let id = replyTarget, brain.pads.contains(where: { $0.id == id }) else { return nil }
+        return id
+    }
+    private var replyTarget: String?
+
+    /// The face it wears, from the moods the app mark already has (`PetBrain.mood`). Each
+    /// running session's face is the one its activity pill wears (`Conversation.mood`); one
+    /// that isn't open here reads as working.
     var mood: FrogMood {
-        if brain.pads.contains(where: { $0.kind == .permission }) { return .waiting }
-        return running.isEmpty ? .idle : .working
+        let live = running.map { id -> FrogMood in
+            switch face(id) {
+            case .reading?: .reading
+            case .thinking?: .thinking
+            default: .working
+            }
+        }
+        // Asleep with nothing running, a turn's end isn't worth opening its eyes for.
+        return PetBrain.mood(asking: brain.pads.contains { $0.kind == .permission }, flash: awake ? flash : nil, live: live)
     }
     /// Bumped whenever the pet should hop: a pad arrived, or it was poked.
     private(set) var hops = 0
@@ -172,13 +203,21 @@ final class Pet {
 
     /// Awake while it has something to show, someone near, something to say, or its message
     /// box open.
-    var awake: Bool { brain.awake || quip != nil || composing }
+    var awake: Bool { brain.awake || quip != nil || composing || replying != nil }
+    /// The panel takes the keyboard only for a text field: the chat, or a reply.
+    var wantsKeys: Bool { composing || replying != nil }
     /// Rows stacked above the frog: its pads, plus the quip while there is one.
     var rows: Int { brain.pads.count + (quip == nil ? 0 : 1) }
 
     @ObservationIgnored private var window: PetWindow?
     @ObservationIgnored private var focusObserver: NSObjectProtocol?
     @ObservationIgnored private var quipTask: Task<Void, Never>?
+    @ObservationIgnored private var flashTask: Task<Void, Never>?
+    /// How a reply finds its session: open here, or resumed in the background
+    /// (`SessionBroker.conversation(for:)`). Tests swap it.
+    @ObservationIgnored var reach: (String) -> Conversation? = { SessionBroker.shared.conversation(for: $0) }
+    /// A running session's face (`Conversation.mood`), nil when it isn't open here. Tests swap it.
+    @ObservationIgnored var face: (String) -> FrogMood? = { Library.shared.conversation($0)?.mood }
 
 
     // MARK: Lifecycle
@@ -224,6 +263,8 @@ final class Pet {
             brain.removeAll()
             running.removeAll()
             composing = false
+            replyTarget = nil
+            flash = nil
             chat.release()
         }
     }
@@ -235,6 +276,12 @@ final class Pet {
     func turnEnded(title: String, session: String?, row: String?, end: EndReason?, frontmost: Bool = NSApp.isActive) {
         // Its own conversation's replies are in the chat beside it, not on a pad.
         guard !chat.owns(session), !chat.owns(row) else { return }
+        // The face reacts to every turn that ends on its own, wherever you are.
+        switch end {
+        case .complete?: react(.done)
+        case .error?: react(.sad)
+        default: break
+        }
         guard !frontmost, end == .complete, let key = row ?? session else { return }
         hold(PetPad(id: "finished-\(key)", kind: .finished, title: title, detail: "finished", session: session, row: row))
     }
@@ -248,9 +295,18 @@ final class Pet {
 
     /// A session stopped on a question, asked while you were elsewhere (in front, its card is
     /// already showing, the same rule the notification follows).
-    func asked(project: String, request: String, id: String, session: String?, row: String?, frontmost: Bool = NSApp.isActive) {
+    /// `arg` is shown cut short (the pad is one line; its tooltip has the rest), and
+    /// `decides` is whether Allow and Deny go on the pad.
+    func asked(project: String, request: String, arg: String = "", decides: Bool = false, id: String, session: String?, row: String?, frontmost: Bool = NSApp.isActive) {
         guard !frontmost, !chat.owns(session) else { return }
-        hold(PetPad(id: id, kind: .permission, title: project, detail: "needs you: \(request)", session: session, row: row))
+        let line = arg.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let short = line.count > 60 ? String(line.prefix(60)) + "…" : line
+        let what = short.isEmpty ? request : "\(request) \(short)"
+        // With Deny and Allow beside it, the amber pad says it's a question; the room goes
+        // to what is being asked.
+        var pad = PetPad(id: id, kind: .permission, title: project, detail: decides ? what : "needs you: \(what)", session: session, row: row)
+        pad.decides = decides
+        hold(pad)
     }
 
     /// A session's turn started or stopped: the pet pumps its throat while any is running.
@@ -287,6 +343,49 @@ final class Pet {
         brain.remove(pad.id)
         refit()
         Library.shared.reveal(pad.session, row: pad.row)
+    }
+
+    /// Allow or Deny from the pad, with frog left where it is. A session that isn't open
+    /// here any more can't be answered from outside it: frog comes forward on it instead.
+    func decide(_ pad: PetPad, _ decision: Decision) {
+        guard pad.decides, let c = conversation(pad), c.permission?.id == pad.id else { return take(pad) }
+        brain.remove(pad.id)
+        refit()
+        c.answer(decision)
+    }
+
+    private func conversation(_ pad: PetPad) -> Conversation? {
+        [pad.row, pad.session].compactMap { $0 }.lazy.compactMap { Library.shared.conversation($0) }.first
+    }
+
+    /// Open the one-line reply on a finished pad; it takes the keyboard (`wantsKeys`).
+    func startReply(_ pad: PetPad) {
+        guard pad.kind == .finished, pad.row ?? pad.session != nil else { return }
+        replyTarget = pad.id
+        refit()
+    }
+
+    func stopReply() {
+        guard replyTarget != nil else { return }
+        replyTarget = nil
+        refit()
+    }
+
+    /// Send a follow-up to a finished pad's session without bringing frog forward: to the
+    /// conversation open here, or one resumed in the background. When it can't be resumed
+    /// (its folder is gone, or another engine holds its worktree) the pad stays, and a
+    /// click on it opens the session in frog.
+    func reply(_ pad: PetPad, _ text: String) {
+        let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty, let id = pad.row ?? pad.session else { return }
+        replyTarget = nil
+        guard let c = reach(id) else {
+            say("couldn't reach it")
+            return
+        }
+        c.submit(message, typed: true)
+        brain.remove(pad.id)
+        say("sent")
     }
 
     /// Clicking the frog opens the chat beside it; clicking again closes it.
@@ -326,6 +425,18 @@ final class Pet {
             guard !Task.isCancelled else { return }
             quip = nil
             refit()
+        }
+    }
+
+    private func react(_ mood: FrogMood) {
+        guard enabled else { return }
+        flash = mood
+        flashTask?.cancel()
+        flashTask = Task {
+            // As long as a conversation's own face celebrates (`Conversation.celebrate`).
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled else { return }
+            flash = nil
         }
     }
 

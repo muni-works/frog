@@ -167,4 +167,92 @@ final class PetTests: XCTestCase {
         pet.stopComposing()
         XCTAssertFalse(pet.awake)
     }
+
+    func testTheFaceFollowsWhatIsHappening() {
+        XCTAssertEqual(PetBrain.mood(asking: false, flash: nil, live: []), .idle)
+        XCTAssertEqual(PetBrain.mood(asking: false, flash: nil, live: [.thinking]), .thinking)
+        XCTAssertEqual(PetBrain.mood(asking: false, flash: nil, live: [.thinking, .reading]), .reading)
+        XCTAssertEqual(PetBrain.mood(asking: false, flash: nil, live: [.reading, .working]), .working, "the busiest session wins")
+        XCTAssertEqual(PetBrain.mood(asking: false, flash: .done, live: [.thinking]), .done, "a turn that just ended shows")
+        XCTAssertEqual(PetBrain.mood(asking: true, flash: .sad, live: [.working]), .waiting, "a question beats everything")
+    }
+
+    func testATurnEndingFlashesDoneOrSad() {
+        let pet = Pet()
+        pet.turnEnded(title: "a", session: "a", row: "a", end: .cancelled, frontmost: true)
+        XCTAssertNil(pet.flash, "you cancelled it: no reaction")
+        pet.turnEnded(title: "a", session: "a", row: "a", end: .complete, frontmost: true)
+        XCTAssertEqual(pet.flash, .done)
+        XCTAssertTrue(pet.brain.pads.isEmpty)
+        XCTAssertEqual(pet.mood, .idle, "asleep with nothing running: it doesn't open its eyes for it")
+        pet.poke()
+        XCTAssertEqual(pet.mood, .done, "awake, it shows")
+        pet.turnEnded(title: "a", session: "a", row: "a", end: .error(EngineError(type: "api_error", status: nil, message: "boom")), frontmost: true)
+        XCTAssertEqual(pet.mood, .sad)
+        pet.setEnabled(false)
+        XCTAssertNil(pet.flash)
+        XCTAssertEqual(pet.mood, .idle)
+    }
+
+    func testAPermissionPadSaysWhatItWantsAndWhetherItCanBeAllowedHere() {
+        let pet = Pet()
+        pet.asked(project: "frog", request: "Bash", arg: "git push", decides: true, id: "p1", session: "s", row: "s", frontmost: false)
+        pet.asked(project: "frog", request: "Customize", id: "p2", session: "t", row: "t", frontmost: false)
+        XCTAssertEqual(pet.brain.pads.map(\.detail), ["needs you: Customize", "Bash git push"])
+        XCTAssertEqual(pet.brain.pads.map(\.decides), [false, true], "a proposal only opens its card")
+        pet.asked(project: "frog", request: "Bash", arg: String(repeating: "x", count: 80) + "\nsecond line", id: "p3", session: "u", row: "u", frontmost: false)
+        XCTAssertEqual(pet.brain.pads.first?.detail, "needs you: Bash " + String(repeating: "x", count: 60) + "…", "first line, cut short")
+    }
+
+    func testReplyingTakesTheKeyboardOnlyWhileTheFieldIsOpen() {
+        let pet = Pet()
+        var reached: [String] = []
+        pet.reach = { id in reached.append(id); return nil }
+        pet.asked(project: "frog", request: "Bash", id: "ask", session: "s", row: "s", frontmost: false)
+        pet.turnEnded(title: "fix auth", session: "s", row: "r", end: .complete, frontmost: false)
+        let ask = pet.brain.pads[1], done = pet.brain.pads[0]
+        pet.startReply(ask)
+        XCTAssertNil(pet.replying, "only a finished turn takes a reply")
+        XCTAssertFalse(pet.wantsKeys)
+        pet.startReply(done)
+        XCTAssertEqual(pet.replying, done.id)
+        XCTAssertTrue(pet.wantsKeys)
+        pet.reply(done, "  ")
+        XCTAssertEqual(pet.replying, done.id, "nothing typed: nothing sent, the field stays")
+        XCTAssertTrue(reached.isEmpty)
+        pet.reply(done, "and the docs")
+        XCTAssertEqual(reached, ["r"], "it goes to the session's row")
+        XCTAssertNil(pet.replying)
+        XCTAssertFalse(pet.wantsKeys)
+        XCTAssertEqual(pet.quip, "couldn't reach it")
+        XCTAssertEqual(pet.brain.pads.count, 2, "unreachable: the pad stays, to open it in frog")
+        pet.startReply(done)
+        pet.setEnabled(false)
+        XCTAssertNil(pet.replying, "hiding it closes the field")
+    }
+
+    func testAReplyFieldGoesWithItsPad() {
+        let pet = Pet()
+        pet.turnEnded(title: "a", session: "a", row: "a", end: .complete, frontmost: false)
+        pet.startReply(pet.brain.pads[0])
+        XCTAssertTrue(pet.wantsKeys)
+        for id in ["b", "c", "d", "e"] {
+            pet.asked(project: "frog", request: "Bash", id: id, session: id, row: id, frontmost: false)
+        }
+        XCTAssertNil(pet.replying, "pushed out by blocked work: the field went with it")
+        XCTAssertFalse(pet.wantsKeys)
+        XCTAssertFalse(pet.awake && pet.brain.pads.isEmpty)
+    }
+
+    func testRunningSessionsLendTheirFaces() {
+        let pet = Pet()
+        var faces: [String: FrogMood] = ["a": .thinking]
+        pet.face = { faces[$0] }
+        pet.live("a", running: true)
+        XCTAssertEqual(pet.mood, .thinking)
+        faces["a"] = .reading
+        XCTAssertEqual(pet.mood, .reading)
+        pet.live("b", running: true)
+        XCTAssertEqual(pet.mood, .working, "one not open here reads as working, and wins")
+    }
 }
