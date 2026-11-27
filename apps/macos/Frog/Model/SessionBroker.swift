@@ -392,6 +392,11 @@ final class SessionBroker {
             switch on ? resolve(key, caller: sender) : resolve(key, caller: sender, includeArchived: true) {
             case .success(let e):
                 guard e.id != sender else { return c.replySession(r.id, error: "That's this session.") }
+                // The frog's own conversation is never archived (`Library.isProtected`): say so
+                // rather than report an archive that didn't happen.
+                if on, Library.shared.isProtected(e.id) {
+                    return c.replySession(r.id, error: "\(e.name) is the frog's own conversation; it can't be archived.")
+                }
                 // An archived session's queued messages never run: one left behind restarted
                 // a stopped session, which then deleted work in its tree.
                 let dropped = on ? clearQueue(e.id) : 0
@@ -1285,7 +1290,7 @@ final class SessionBroker {
     /// The flags a closed session is resumed with: `-r` and the app-wide flags, never `-m` or
     /// a mode flag (the engine keeps the model and mode the session last used).
     static func resumeArguments(_ id: String, chat: Bool) -> [String] {
-        ["-r", id] + Workspace.engineFlags(chat: chat, mode: false)
+        ["-r", id] + Workspace.engineFlags(chat: chat, mode: false) + PetChat.flags(resuming: id)
     }
 
     /// A stored override's part an engine takes after it starts: the mode. (The model goes in

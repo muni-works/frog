@@ -300,6 +300,7 @@ With a model server that keeps memory in the model itself (tang-llm serve `--mem
 - `--rewind <ID@TURN>` undoes that turn and everything after it: restores the files frog edited and branches the conversation from just before it. With `--json`, prints the result and exits.
 - `--wait-lock <SECS>` (with `--resume`): if another frog process holds the session, wait up to that long for it to exit, then fail instead of starting a new session.
 - `--chat`: a plain chat, not tied to a project; no file or shell tools.
+- `--companion` (with `--chat`): an always-on companion, the Mac's frog pet. It works by starting and checking on other sessions; it never moves into a folder (no `UseFolder`), and its prompt says what it is.
 - `--sessions [--all] [--ids a,b] [--digest] [--json]`, `--rename <ID> <TITLE>`.
 - `--session-tree [--json]` draws this directory's sessions and their forks and exits.
 

@@ -18,6 +18,9 @@ impl Agent {
         self.system = format!("{base}{rules}{}", harness::guidance(self.harness.tier));
         if !self.subagent && self.shared.sessions.enabled() {
             self.system.push_str(crate::tools::sessions::PROMPT);
+            if self.chat && self.cfg.companion {
+                self.system.push_str(crate::tools::sessions::COMPANION_PROMPT);
+            }
         } else if !self.subagent && !self.chat {
             self.system.push_str(crate::tools::sessions::LOCAL_PROMPT);
         }

@@ -103,6 +103,10 @@ struct Cli {
     /// A plain chat, not tied to a project: no file or shell tools.
     #[arg(long)]
     chat: bool,
+    /// With --chat: an always-on companion that acts by starting and checking on other
+    /// sessions, never by moving into a folder (no UseFolder).
+    #[arg(long, requires = "chat")]
+    companion: bool,
     /// List the Agent Skills this folder sees (with --json for JSON).
     #[arg(long)]
     skills: bool,
@@ -476,6 +480,7 @@ async fn run() -> Result<bool> {
         cfg.sandbox_shell = false;
     }
     cfg.worker |= cli.worker;
+    cfg.companion |= cli.companion;
     if cli.models {
         return list_models(&cfg, cli.json).await;
     }

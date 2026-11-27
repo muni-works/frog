@@ -226,7 +226,11 @@ impl Agent {
         if self.chat {
             // No project to work in: only the tools that don't touch files or run commands.
             specs.retain(|s| matches!(&*s.name, "Visualize" | "VisualGuide" | "Image" | "WebFetch" | "WebSearch"));
-            specs.push(crate::folder::spec());
+            // A companion never moves into a folder: its work happens in the sessions it
+            // starts, which get their own folder, tools and permission mode.
+            if !self.cfg.companion {
+                specs.push(crate::folder::spec());
+            }
         }
         // Terminal panes are engine-owned, so every client gets them; previews need a client
         // that hosts them. Subagents only get to look.
