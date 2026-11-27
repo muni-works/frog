@@ -14,12 +14,43 @@ struct FrogRigGallery: View {
                     Slider(value: $size, in: 30...180) { Text("size") }
                     Button("hop") { hop += 1 }
                 }
+                motion
                 section("Poses", FrogRigSheet.poses.map { ($0.name, $0.inputs) })
                 section("Moods", FrogRigSheet.moods.map { ($0.name, $0.inputs) })
             }
             .padding(24)
         }
         .background(Color(white: 0.11))
+    }
+
+    /// The transitions on a loop, to judge the springs: sit → hang two → hang one (sway) →
+    /// sit → hop (crouch, launch, air, land) → point → sit, blinking throughout.
+    @State private var beat = 0
+    private static let script: [(String, RigPose, Bool, Double)] = [
+        ("sit", .sit, false, 1.6), ("hang two", .hangTwo, false, 2.6), ("hang one", .hangOne, false, 3.2),
+        ("sit", .sit, false, 1.4), ("hop", .sit, true, 1.6), ("point", .point, false, 1.8)
+    ]
+
+    private var motion: some View {
+        let step = Self.script[beat % Self.script.count]
+        let hops = Self.script.prefix(beat % Self.script.count + 1).filter(\.2).count + beat / Self.script.count
+        let grips: [CGPoint] = switch step.1 {
+        case .hangOne: [CGPoint(x: 800, y: 380)]
+        case .hangTwo: [CGPoint(x: 300, y: 400), CGPoint(x: 724, y: 400)]
+        default: []
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Motion: \(step.0)").font(.headline).foregroundStyle(.secondary)
+            FrogRig(mood: .idle, pose: step.1,
+                    grips: grips.map { FrogRig.point($0, size: size * 1.4) },
+                    target: step.1 == .point ? FrogRig.point(CGPoint(x: 1000, y: 420), size: size * 1.4) : nil,
+                    size: size * 1.4, hop: hop + hops)
+                .padding(size * 0.8)
+        }
+        .task(id: beat) {
+            try? await Task.sleep(for: .seconds(step.3))
+            beat += 1
+        }
     }
 
     private func section(_ title: String, _ items: [(String, RigInputs)]) -> some View {
@@ -135,6 +166,57 @@ struct FrogRigSheet: View {
             }
         }
         .frame(width: size * 3, height: size * 3)
+    }
+}
+
+/// Hang one and hang two at menu-bar size under a notch-shaped black cutout, drawn over the
+/// frog so nothing shows inside the notch: the hands grip its bottom edge and corner.
+struct FrogRigNotchSheet: View {
+    /// Points per frog `size`: the sitting box. A hanging frog is about 1.15 boxes tall.
+    var sizes: [CGFloat] = [24, 30, 37, 120]
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 40) {
+            ForEach(sizes, id: \.self) { size in
+                VStack(spacing: 10) {
+                    HStack(alignment: .top, spacing: size * 0.6) {
+                        cell(size, pose: .hangOne)
+                        cell(size, pose: .hangTwo)
+                    }
+                    Text("\(Int(size)) pt").font(.system(size: 10)).foregroundStyle(Color(white: 0.6))
+                }
+            }
+        }
+        .padding(30)
+        .background(Color(white: 0.92))
+    }
+
+    /// A menu bar strip with the notch; the frog hangs from its bottom edge.
+    private func cell(_ size: CGFloat, pose: RigPose) -> some View {
+        let notchW = size * 2.2, notchH = size * 0.42
+        // The notch's bottom edge in the frog's view space: the frog's box top sits at the edge.
+        let edgeY: CGFloat = size * 0.02
+        let grips: [CGPoint] = pose == .hangOne
+            ? [CGPoint(x: size * 0.9, y: edgeY + size * 0.04)]
+            : [CGPoint(x: size * 0.15, y: edgeY), CGPoint(x: size * 0.85, y: edgeY)]
+        var s = RigState(RigInputs(pose: pose, grips: grips.map { FrogRig.grid($0, size: size) }))
+        for _ in 0..<96 { s.advance(by: 1.0 / 60) }
+        let sk = s.skeleton
+        return ZStack(alignment: .top) {
+            Rectangle().fill(Color(white: 0.86)).frame(height: notchH)
+            RigCanvas(skeleton: sk)
+                .frame(width: size * 3, height: size * 3)
+                .frame(width: size, height: size)
+                .offset(y: notchH)
+                .frame(width: notchW, height: size * 1.6, alignment: .top)
+                .clipped()
+            UnevenRoundedRectangle(bottomLeadingRadius: notchH * 0.45, bottomTrailingRadius: notchH * 0.45)
+                .fill(.black)
+                .frame(width: pose == .hangOne ? size * 1.1 : notchW * 0.9, height: notchH)
+                // Hang one holds the notch's left corner from beside it, head clear of it.
+                .offset(x: pose == .hangOne ? size * 0.55 + size * 0.15 : 0)
+        }
+        .frame(width: notchW, height: size * 1.6, alignment: .top)
     }
 }
 

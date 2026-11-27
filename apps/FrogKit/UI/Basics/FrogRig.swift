@@ -314,8 +314,16 @@ enum RigPainter {
             let down = CGFloat.pi / 2
             for f in [-0.85, 0.0, 0.85] { finger(down + f, 46) }
         case .grip:
-            // Curled over an edge: short knuckles across the top of the palm.
-            for f in [-0.9, 0.0, 0.9] { finger(dir + f, 26, 12, pad: 15) }
+            // Curled over an edge: the palm hangs just under the lip and three fingers reach up
+            // and over it, toe-pad dots resting on top.
+            let up = -CGFloat.pi / 2
+            for (i, f) in [-0.42, 0.0, 0.42].enumerated() {
+                let knuckle = CGPoint(x: a.end.x + 30 * f * 2.2, y: a.end.y - 30)
+                p.addPath(capsule(a.end, knuckle, 18, 15))
+                let tip = CGPoint(x: knuckle.x + 16 * cos(up + CGFloat(f)), y: knuckle.y - 22 + (i == 1 ? -4 : 0))
+                p.addPath(capsule(knuckle, tip, 15, 13))
+                p.addPath(FrogMark.circle(tip, 17))
+            }
         case .point:
             finger(dir, 76, 11, pad: 15)
             for f in [-0.9, 0.9] { finger(dir + f, 22, 11, pad: 14) }

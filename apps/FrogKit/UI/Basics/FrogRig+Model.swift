@@ -60,10 +60,10 @@ enum RigBody {
     /// one on screen.
     static let shoulders = [CGPoint(x: 262, y: 730), CGPoint(x: 762, y: 730)]
     static let hips = [CGPoint(x: 392, y: 930), CGPoint(x: 632, y: 930)]
-    static let arm = Bone(upper: 172, lower: 158, radii: (44, 30, 25))
-    static let leg = Bone(upper: 175, lower: 165, radii: (72, 42, 30))
+    static let arm = Bone(upper: 172, lower: 158, radii: (58, 38, 29))
+    static let leg = Bone(upper: 175, lower: 165, radii: (80, 52, 36))
     /// How far a hanging arm stretches under the frog's weight (rubber hose, on purpose).
-    static let hangStretch: CGFloat = 1.36
+    static let hangStretch: CGFloat = 1.06
     /// Where the mouth is, in the head's (mark's) grid, for the tongue.
     static let mouth = CGPoint(x: 512, y: 600)
     /// The line a climbing frog holds, in the body frame, and how fast it goes down it.
@@ -380,36 +380,41 @@ extension RigTargets {
         let side = (i.grips.first.map { $0.x < 512 } ?? false) ? 0 : 1
         let grip = i.grips.first ?? CGPoint(x: side == 1 ? 800 : 224, y: 250)
         let sign: CGFloat = side == 1 ? 1 : -1
-        let hand = CGPoint(x: RigBody.shoulders[side].x + 22 * sign, y: 300)
-        tilt = -16 * sign + 3 * CGFloat(sin(2 * .pi * t / 2.6))
-        squash = 1.03
+        // The hand sits above and out from the shoulder, closer than the arm's reach, so the
+        // elbow bends out; the body hangs off-centre under it.
+        let hand = CGPoint(x: RigBody.shoulders[side].x + 70 * sign, y: 450)
+        tilt = -12 * sign + 4 * CGFloat(sin(2 * .pi * t / 2.6))
+        squash = 1.05
         stretch = RigBody.hangStretch
         root = rootUnder(hand: hand, grip: grip)
         hands[side] = .world(grip)
         handShapes[side] = .grip
-        hands[1 - side] = .body(CGPoint(x: RigBody.shoulders[1 - side].x - 40 * sign, y: 990))
+        // The free arm hangs loose beside the body, a little forward.
+        hands[1 - side] = .body(CGPoint(x: RigBody.shoulders[1 - side].x - 70 * sign, y: 1010))
         handShapes[1 - side] = .open
-        dangle()
+        dangle(sway: CGFloat(sin(2 * .pi * (t / 2.6 + 0.2))))
         grounded = false
     }
 
     mutating func hangTwo(_ i: RigInputs, t: Double) {
         let grips = i.grips.count >= 2 ? i.grips : [CGPoint(x: 222, y: 270), CGPoint(x: 802, y: 270)]
         let mid = CGPoint(x: (grips[0].x + grips[1].x) / 2, y: (grips[0].y + grips[1].y) / 2)
-        tilt = 1.5 * CGFloat(sin(2 * .pi * t / 3.1))
-        squash = 1.03
+        tilt = 2.5 * CGFloat(sin(2 * .pi * t / 3.1))
+        squash = 1.05
         stretch = RigBody.hangStretch
-        root = rootUnder(hand: CGPoint(x: 512, y: 300), grip: mid)
+        // Hands wider than the shoulders' reach would allow straight: elbows bend out.
+        root = rootUnder(hand: CGPoint(x: 512, y: 470), grip: mid)
         hands = grips.prefix(2).map { .world($0) }
         handShapes = [.grip, .grip]
-        dangle()
+        dangle(sway: CGFloat(sin(2 * .pi * (t / 3.1 + 0.25))))
         grounded = false
     }
 
-    /// Legs hang straight down, toes pointing at the floor.
-    private mutating func dangle() {
-        feet = [.body(CGPoint(x: 410, y: 1170)), .body(CGPoint(x: 614, y: 1170))]
-        toes = [100, 80]
+    /// Legs hang loose, knees a little bent, toes toward the floor, trailing the sway.
+    private mutating func dangle(sway: CGFloat = 0) {
+        let s = 26 * sway
+        feet = [.body(CGPoint(x: 404 + s, y: 1185)), .body(CGPoint(x: 620 + s * 0.7, y: 1170))]
+        toes = [104 + 8 * sway, 76 + 8 * sway]
         lids = min(lids, 0.9)
     }
 
@@ -440,8 +445,12 @@ extension RigTargets {
         tilt = 7
         root.y += 8 * CGFloat(sin(4 * .pi * t / period))
         stretch = 1.12
-        feet = [.body(CGPoint(x: RigBody.rope - 70, y: 1110)), .body(CGPoint(x: RigBody.rope - 10, y: 1060))]
-        toes = [40, 10]
+        // The feet alternate against the hands: the leg opposite the high hand is drawn up.
+        let pa = (t / period).truncatingRemainder(dividingBy: 1)
+        let up = CGFloat(0.5 + 0.5 * cos(2 * .pi * pa))
+        feet = [.body(CGPoint(x: RigBody.rope - 150, y: 1150 - 170 * up)),
+                .body(CGPoint(x: RigBody.rope - 40, y: 1150 - 170 * (1 - up)))]
+        toes = [20, 40]
         grounded = false
     }
 
@@ -691,10 +700,20 @@ struct RigState: Equatable {
         let lookPt = look.point
         // The head turns a little toward the look; its features move a little more (a round
         // head turning) and the eyes a little more again (they sit in front).
+        // The head keeps its shape: it rides the squashed neck but takes no stretch and only
+        // half a squash, so a launch stretches the body and legs, not the face.
+        let sq = squash.x + breath
+        let headSq = sq < 1 ? 1 - (1 - sq) * 0.5 : 1
+        let neckAt = RigBody.neck.applying(bodyTransform)
+        let headFrame = rigBodyTransform(root: RigBody.root, tilt: tilt.x, squash: headSq)
+        let neckRest = RigBody.neck.applying(headFrame)
+        let headBody = headFrame
+            .concatenating(CGAffineTransform(translationX: neckAt.x - neckRest.x, y: neckAt.y - neckRest.y))
+            .concatenating(overlay)
         let head = CGAffineTransform(translationX: RigBody.neck.x + lookPt.x * 0.18, y: RigBody.neck.y + headLift.x + lookPt.y * 0.12)
             .rotated(by: radians(Double(headTilt.x + lookPt.x * 0.06)))
             .translatedBy(x: -RigBody.neck.x, y: -RigBody.neck.y)
-            .concatenating(body)
+            .concatenating(headBody)
         var pupils = CGSize(width: eyes.point.x + lookPt.x, height: eyes.point.y + lookPt.y)
         let n = hypot(pupils.width, pupils.height)
         if n > 46 { pupils = CGSize(width: pupils.width / n * 46, height: pupils.height / n * 46) }
@@ -706,7 +725,10 @@ struct RigState: Equatable {
             let s = stretch.x
             let base = RigBody.shoulders[i].applying(body)
             // Elbows out and a little down.
-            let pole = CGPoint(x: RigBody.shoulders[i].x + 260 * sign, y: RigBody.shoulders[i].y + 160).applying(body)
+            // Elbows out and a little down; hanging, out to the side (a bent hanging arm).
+            let hangingArm = !current.grounded && current.handShapes[i] == .grip
+            let pole = CGPoint(x: RigBody.shoulders[i].x + (hangingArm ? 400 : 260) * sign,
+                               y: RigBody.shoulders[i].y + (hangingArm ? 40 : 160)).applying(body)
             let ik = TwoBoneIK(upper: arm.upper * s, lower: arm.lower * s, bend: 25...180)
             let sol = ik.solve(base: base, target: hands[i].point, pole: pole)
             arms.append(RigLimb(base: base, mid: sol.mid, end: sol.end, bone: arm))
