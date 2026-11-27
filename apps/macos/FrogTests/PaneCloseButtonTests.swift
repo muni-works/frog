@@ -1,15 +1,14 @@
 import XCTest
 @testable import Frog
 
-/// A split pane's close button: shown only when split (on hover or focus), and it closes the
-/// pane it sits on, not the focused one.
+/// A split pane's close button: shown only when split and under the pointer, and it closes
+/// the pane it sits on, not the focused one.
 @MainActor
 final class PaneCloseButtonTests: XCTestCase {
     func testShownOnlyWhenSplit() {
-        XCTAssertFalse(PaneView.showsClose(split: false, hovering: true, focused: true))
-        XCTAssertTrue(PaneView.showsClose(split: true, hovering: true, focused: false))
-        XCTAssertTrue(PaneView.showsClose(split: true, hovering: false, focused: true))
-        XCTAssertFalse(PaneView.showsClose(split: true, hovering: false, focused: false))
+        XCTAssertFalse(PaneView.showsClose(split: false, hovering: true))
+        XCTAssertTrue(PaneView.showsClose(split: true, hovering: true))
+        XCTAssertFalse(PaneView.showsClose(split: true, hovering: false), "at rest a pane has no control at its top")
     }
 
     func testClosingAnUnfocusedPaneKeepsFocus() {

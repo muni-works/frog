@@ -43,9 +43,11 @@ struct PaneView: View {
         max(0, (w - insets.leading - insets.trailing - 820) / 2 - 12)
     }
 
-    /// Whether a pane draws its close button: only split, and then on hover or while focused.
-    static func showsClose(split: Bool, hovering: Bool, focused: Bool) -> Bool {
-        split && (hovering || focused)
+    /// Whether a pane draws its close button: only split, and only under the pointer. A pane
+    /// at rest has no control at its top, focused or not (the flush columns' rule,
+    /// `FlushColumnsTests.testSplitPanesHaveNoHeaderPill`); ⌃⌘W closes the focused one.
+    static func showsClose(split: Bool, hovering: Bool) -> Bool {
+        split && hovering
     }
 
     var body: some View {
@@ -94,10 +96,10 @@ struct PaneView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        // Split, a pane offers its own close button on hover (or while focused): it closes this
-        // pane, not the focused one. Unsplit, nothing.
+        // Split, a pane offers its own close button on hover: it closes this pane, not the
+        // focused one. Unsplit, nothing.
         .overlay(alignment: .topLeading) {
-            if Self.showsClose(split: number != nil, hovering: hovering, focused: focused) {
+            if Self.showsClose(split: number != nil, hovering: hovering) {
                 Button { panes.close(pane) } label: {
                     Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).frame(width: 22, height: 22)
                         .contentShape(.rect)
