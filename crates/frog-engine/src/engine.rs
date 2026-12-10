@@ -1029,6 +1029,7 @@ impl Agent {
         self.turn_usage.output_tokens += u.output;
         self.turn_usage.model_calls += 1;
         if let Some(model) = &u.model { self.turn_usage.model = Some(model.clone()); }
+        if u.codex_plan.is_some() { self.turn_usage.codex_plan = u.codex_plan.clone(); }
         let (ttft, decode, think) = (ms(streamed.ttft), ms(streamed.decode), ms(streamed.think));
         let t = &mut self.timing;
         if compact {
@@ -3856,6 +3857,7 @@ mod tests {
                 output: 10,
                 cache_read: 0,
                 model: None,
+                codex_plan: None,
             },
             stop,
         }

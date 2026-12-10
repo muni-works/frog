@@ -84,6 +84,21 @@ pub struct Usage {
     pub output: u64,
     pub cache_read: u64,
     pub model: Option<String>,
+    pub codex_plan: Option<CodexPlan>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct CodexPlan {
+    pub plan_type: String,
+    pub primary: Option<CodexLimit>,
+    pub secondary: Option<CodexLimit>,
+    pub credits: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct CodexLimit {
+    pub used_percent: f64,
+    pub resets_at: Option<i64>,
 }
 
 impl Usage {

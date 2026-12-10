@@ -2,10 +2,10 @@
 //! ChatGPT service; authentication and requests stay inside the `codex` executable.
 
 use super::{Request, Response, Stop, StreamEvent, assistant_message};
-use crate::message::{Role, Usage};
+use crate::message::{CodexLimit, CodexPlan, Role, Usage};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -68,12 +68,16 @@ impl Client {
         let mut usage = Usage::default();
         let mut completed = false;
         let mut actual_model: Option<String> = None;
+        let mut codex_plan = None;
         let mut recorded = Vec::new();
         while let Some(line) = lines.next_line().await? {
             let Ok(v) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
             if let Some(model) = event_model(&v) { actual_model = Some(model.to_owned()); }
+            if v.get("rate_limits").is_some() {
+                codex_plan = parse_rate_limits(&v);
+            }
             if let Some(item) = v.get("item") {
                 let typ = item["type"].as_str().unwrap_or("");
                 let id = item["id"].as_str().unwrap_or("").to_owned();
@@ -166,6 +170,10 @@ impl Client {
         if !completed {
             bail!("codex exec stream ended without turn.completed");
         }
+        if codex_plan.is_none() {
+            codex_plan = newest_rollout_plan();
+        }
+        usage.codex_plan = codex_plan;
         *self.items.lock().unwrap() = recorded;
         Ok(Response {
             message: assistant_message(String::new(), None, text, calls),
@@ -198,6 +206,61 @@ fn event_model(v: &Value) -> Option<&str> {
         })
 }
 
+fn parse_rate_limits(line: &Value) -> Option<CodexPlan> {
+    let limits = line
+        .get("rate_limits")
+        .or_else(|| line.get("payload")?.get("rate_limits"))?;
+    let limit = |key: &str| -> Option<CodexLimit> {
+        let value = limits.get(key)?;
+        Some(CodexLimit {
+            used_percent: value.get("used_percent")?.as_f64()?,
+            resets_at: value.get("resets_at").and_then(Value::as_i64),
+        })
+    };
+    let credits = limits.get("credits").and_then(|c| {
+        if c.get("unlimited").and_then(Value::as_bool) == Some(true) {
+            Some("unlimited".to_owned())
+        } else {
+            c.get("balance").and_then(Value::as_str).map(str::to_owned)
+        }
+    });
+    Some(CodexPlan {
+        plan_type: limits.get("plan_type")?.as_str()?.to_owned(),
+        primary: limit("primary"),
+        secondary: limit("secondary"),
+        credits,
+    })
+}
+
+fn newest_rollout_plan() -> Option<CodexPlan> {
+    let root = std::env::var_os("HOME").map(PathBuf::from)?.join(".codex/sessions");
+    let file = newest_rollout(&root)?;
+    let contents = std::fs::read_to_string(file).ok()?;
+    contents.lines().rev().find_map(|line| {
+        let value = serde_json::from_str::<Value>(line).ok()?;
+        parse_rate_limits(&value)
+    })
+}
+
+fn newest_rollout(root: &Path) -> Option<PathBuf> {
+    fn visit(dir: &Path, depth: usize, newest: &mut Option<(std::time::SystemTime, PathBuf)>) {
+        if depth > 3 { return; }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() && depth < 3 { visit(&path, depth + 1, newest); }
+            else if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl")) {
+                if let Ok(modified) = entry.metadata().and_then(|m| m.modified())
+                    && newest.as_ref().is_none_or(|(at, _)| modified > *at)
+                { *newest = Some((modified, path)); }
+            }
+        }
+    }
+    let mut newest = None;
+    visit(root, 0, &mut newest);
+    newest.map(|(_, path)| path)
+}
+
 #[cfg(test)]
 mod event_tests {
     use super::*;
@@ -207,6 +270,17 @@ mod event_tests {
         assert_eq!(event_model(&json!({"session":{"model":"gpt-5.6-terra"}})), Some("gpt-5.6-terra"));
         assert!(models().iter().any(|(m, _)| *m == "gpt-6-luna"));
         assert!(!models().iter().any(|(m, _)| *m == "gpt-6-astra"));
+    }
+
+    #[test]
+    fn parses_rate_limits_from_rollout_fixture_line() {
+        let line = json!({"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":100.0,"window_minutes":43200,"resets_at":1795200369},"secondary":null,"credits":{"has_credits":true,"unlimited":false,"balance":"62345.8"},"plan_type":"free","rate_limit_reached_type":null}}});
+        let plan = parse_rate_limits(&line).unwrap();
+        assert_eq!(plan.plan_type, "free");
+        assert_eq!(plan.primary.as_ref().unwrap().used_percent, 100.0);
+        assert_eq!(plan.primary.as_ref().unwrap().resets_at, Some(1795200369));
+        assert_eq!(plan.secondary, None);
+        assert_eq!(plan.credits.as_deref(), Some("62345.8"));
     }
 }
 

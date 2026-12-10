@@ -11,6 +11,11 @@ struct ContextButton: View {
         return min(1, Double(used) / Double(status.contextWindow))
     }
 
+    private var codexPlan: CodexPlan? {
+        guard status.model.hasPrefix("codex/") else { return nil }
+        return conversation.turns.reversed().compactMap { $0.usage?.codexPlan }.first
+    }
+
     #if os(macOS)
     private static let explainer = "Summarizes the conversation so far to free up room (⇧⌘K)."
     #else
@@ -35,6 +40,22 @@ struct ContextButton: View {
                 Text("\((status.contextTokens ?? 0).tokens) of \(status.contextWindow.tokens) tokens")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
+                if let plan = codexPlan {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("Codex plan").font(.headline)
+                        Text(plan.planType.capitalized).font(.callout).foregroundStyle(.secondary)
+                        if let primary = plan.primary { limitRow("Primary", primary) }
+                        if let secondary = plan.secondary { limitRow("Secondary", secondary) }
+                        if let credits = plan.credits {
+                            Text("Credits: \(credits)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                        if [plan.primary, plan.secondary].compactMap({ $0 }).contains(where: { $0.usedPercent >= 100 }), plan.credits != nil {
+                            Label("Using credits", systemImage: "exclamationmark.circle.fill")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                    }
+                }
                 Divider()
                 Button {
                     shown = false
@@ -58,5 +79,29 @@ struct ContextButton: View {
             #endif
         }
         .help("Context: \(Int(fraction * 100))% used")
+    }
+
+    @ViewBuilder
+    private func limitRow(_ title: String, _ limit: CodexLimit) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text("\(Int(limit.usedPercent))% used").monospacedDigit()
+            }.font(.caption)
+            ProgressView(value: min(1, max(0, limit.usedPercent / 100)))
+                .tint(limit.usedPercent >= 100 ? .orange : .accentColor)
+            if let resetsAt = limit.resetsAt {
+                Text("resets in \(Self.remaining(until: resetsAt))")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private static func remaining(until timestamp: Int64) -> String {
+        let seconds = max(0, Int(timestamp - Date().timeIntervalSince1970))
+        let days = seconds / 86_400
+        let hours = (seconds % 86_400) / 3_600
+        return "\(days)d \(hours)h"
     }
 }

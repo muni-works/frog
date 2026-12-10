@@ -286,6 +286,19 @@ struct TurnUsage: Decodable, Sendable {
     var model: String?
     /// What the turn cost in energy, when the engine measured it (`--energy`).
     var energy: TurnEnergy?
+    var codexPlan: CodexPlan?
+}
+
+struct CodexPlan: Decodable, Sendable {
+    var planType: String
+    var primary: CodexLimit?
+    var secondary: CodexLimit?
+    var credits: String?
+}
+
+struct CodexLimit: Decodable, Sendable {
+    var usedPercent: Double
+    var resetsAt: Int64?
 }
 
 /// Watt-hours: the whole Mac above its idle power, and a hosted model's data center, estimated.

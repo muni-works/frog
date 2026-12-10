@@ -826,6 +826,8 @@ pub struct TurnUsage {
     /// What the turn cost in energy, when it was measured (`--energy`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub energy: Option<TurnEnergy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_plan: Option<crate::message::CodexPlan>,
 }
 
 /// A turn's energy in watt-hours: the whole Mac above its idle power just before, and for a
